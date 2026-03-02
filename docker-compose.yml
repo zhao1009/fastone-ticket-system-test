@@ -1,0 +1,60 @@
+version: '3.8'
+
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: ticket_mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: ticket_password
+      MYSQL_DATABASE: ticket_system
+      MYSQL_CHARSET: utf8mb4
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./schema.sql:/docker-entrypoint-initdb.d/init.sql
+    ports:
+      - "3306:3306"
+    networks:
+      - ticket_network
+
+  redis:
+    image: redis:7-alpine
+    container_name: ticket_redis
+    ports:
+      - "6379:6379"
+    networks:
+      - ticket_network
+
+  backend:
+    build: ./backend
+    container_name: ticket_backend
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      DB_HOST: mysql
+      DB_USER: root
+      DB_PASSWORD: ticket_password
+      DB_NAME: ticket_system
+    ports:
+      - "3000:3000"
+    depends_on:
+      - mysql
+      - redis
+    networks:
+      - ticket_network
+
+  frontend:
+    build: ./frontend
+    container_name: ticket_frontend
+    ports:
+      - "80:80"
+    depends_on:
+      - backend
+    networks:
+      - ticket_network
+
+volumes:
+  mysql_data:
+
+networks:
+  ticket_network:
+    driver: bridge
