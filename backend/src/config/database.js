@@ -1,17 +1,11 @@
 const { Sequelize } = require('sequelize');
 require('dotenv').config();
 
-const sequelize = new Sequelize(
-  process.env.DB_NAME || 'ticket_system',
-  process.env.DB_USER || 'root',
-  process.env.DB_PASSWORD || 'password',
-  {
-    host: process.env.DB_HOST || 'localhost',
-    port: process.env.DB_PORT || 3306,
-    dialect: 'mysql',
-    logging: false,
-    pool: { max: 5, min: 0, acquire: 30000, idle: 10000 }
-  }
-);
+// 使用 SQLite 方便演示，无需安装 MySQL
+const sequelize = new Sequelize({
+  dialect: 'sqlite',
+  storage: process.env.DB_STORAGE || './database.sqlite',
+  logging: false
+});
 
 module.exports = sequelize;

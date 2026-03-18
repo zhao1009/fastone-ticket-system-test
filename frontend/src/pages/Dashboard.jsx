@@ -1,29 +1,123 @@
-import { useState, useEffect } from 'react'
-import { Card, Row, Col, Statistic, Table, Tag, Progress } from 'antd'
+import { useState, useEffect, useContext } from 'react'
+import { Card, Row, Col, Statistic, Table, Tag, Progress, Button, Space, DatePicker, message, Select, Form } from 'antd'
 import {
-  TicketOutlined,
+  FileTextOutlined,
   CheckCircleOutlined,
   ClockCircleOutlined,
-  TeamOutlined
+  UserOutlined,
+  DownloadOutlined
 } from '@ant-design/icons'
+import { UserContext } from '../main'
+
+const { RangePicker } = DatePicker
+const { Option } = Select
 
 export default function Dashboard() {
+  const { user } = useContext(UserContext)
   const [stats, setStats] = useState(null)
   const [loading, setLoading] = useState(true)
+  const [exportDateRange, setExportDateRange] = useState(null)
+  const [exportLoading, setExportLoading] = useState(false)
+  
+  // 导出筛选条件
+  const [exportFilters, setExportFilters] = useState({
+    customer: '',
+    assignee: '',
+    priority: '',
+    status: ''
+  })
+  const [engineers, setEngineers] = useState([])
+  const [customers, setCustomers] = useState([])
 
   useEffect(() => {
     fetchStats()
+    fetchEngineers()
+    fetchCustomers()
   }, [])
+
+  const fetchEngineers = async () => {
+    try {
+      const res = await fetch('/api/engineers')
+      const data = await res.json()
+      setEngineers(data)
+    } catch (error) {
+      console.error('Fetch engineers error:', error)
+    }
+  }
+
+  const fetchCustomers = async () => {
+    try {
+      const res = await fetch('/api/tickets/customers')
+      const data = await res.json()
+      setCustomers(data)
+    } catch (error) {
+      console.error('Fetch customers error:', error)
+    }
+  }
 
   const fetchStats = async () => {
     try {
-      const res = await fetch('/api/stats/summary')
+      const params = new URLSearchParams()
+      if (user) {
+        params.append('userId', user.id)
+        params.append('userRole', user.role)
+      }
+      
+      const res = await fetch(`/api/stats/summary?${params}`)
       const data = await res.json()
       setStats(data)
     } catch (error) {
       console.error('Fetch stats error:', error)
     } finally {
       setLoading(false)
+    }
+  }
+
+  const handleExport = async (format) => {
+    if (!exportDateRange || exportDateRange.length !== 2) {
+      message.warning('请选择导出时间范围')
+      return
+    }
+    
+    setExportLoading(true)
+    try {
+      const startDate = exportDateRange[0].format('YYYY-MM-DD')
+      const endDate = exportDateRange[1].format('YYYY-MM-DD')
+      
+      const params = new URLSearchParams({
+        startDate,
+        endDate,
+        format
+      })
+      
+      // 添加筛选条件
+      if (exportFilters.customer) params.append('customer', exportFilters.customer)
+      if (exportFilters.assignee) params.append('assignee', exportFilters.assignee)
+      if (exportFilters.priority) params.append('priority', exportFilters.priority)
+      if (exportFilters.status) params.append('status', exportFilters.status)
+      
+      const res = await fetch(`/api/stats/export?${params}`)
+      
+      if (res.ok) {
+        const blob = await res.blob()
+        const url = window.URL.createObjectURL(blob)
+        const link = document.createElement('a')
+        link.href = url
+        const filename = `tickets_${startDate}_${endDate}.${format}`
+        link.setAttribute('download', filename)
+        document.body.appendChild(link)
+        link.click()
+        link.remove()
+        window.URL.revokeObjectURL(url)
+        message.success('导出成功')
+      } else {
+        const data = await res.json()
+        message.error('导出失败：' + (data.error || '未知错误'))
+      }
+    } catch (error) {
+      message.error('导出失败：' + error.message)
+    } finally {
+      setExportLoading(false)
     }
   }
 
@@ -41,7 +135,7 @@ export default function Dashboard() {
             <Statistic
               title="总工单数"
               value={overview.total}
-              prefix={<TicketOutlined />}
+              prefix={<FileTextOutlined />}
               valueStyle={{ color: '#1890ff' }}
             />
           </Card>
@@ -61,7 +155,7 @@ export default function Dashboard() {
             <Statistic
               title="处理中"
               value={overview.processing}
-              prefix={<TeamOutlined />}
+              prefix={<UserOutlined />}
               valueStyle={{ color: '#13c2c2' }}
             />
           </Card>
@@ -77,6 +171,104 @@ export default function Dashboard() {
           </Card>
         </Col>
       </Row>
+
+      {/* 工单数据导出 */}
+      <Card title="工单数据导出" style={{ marginBottom: 24 }}>
+        <div style={{ marginBottom: 16 }}>
+          <Space direction="vertical" style={{ width: '100%' }}>
+            {/* 第一行：时间范围和导出按钮 */}
+            <Space>
+              <span>时间范围：</span>
+              <RangePicker
+                value={exportDateRange}
+                onChange={setExportDateRange}
+                placeholder={['开始日期', '结束日期']}
+              />
+              <Button
+                type="primary"
+                icon={<DownloadOutlined />}
+                loading={exportLoading}
+                onClick={() => handleExport('xlsx')}
+              >
+                导出 Excel
+              </Button>
+              <Button
+                icon={<DownloadOutlined />}
+                loading={exportLoading}
+                onClick={() => handleExport('csv')}
+              >
+                导出 CSV
+              </Button>
+            </Space>
+            
+            {/* 第二行：筛选条件 */}
+            <Space wrap>
+              <span>筛选条件：</span>
+              <Select
+                placeholder="选择客户"
+                style={{ width: 180 }}
+                value={exportFilters.customer || undefined}
+                onChange={(value) => setExportFilters({ ...exportFilters, customer: value })}
+                allowClear
+                showSearch
+                filterOption={(input, option) =>
+                  option.children.toLowerCase().includes(input.toLowerCase())
+                }
+              >
+                {customers.map(c => (
+                  <Option key={c.id} value={c.id}>{c.name}</Option>
+                ))}
+              </Select>
+              <Select
+                placeholder="选择负责人"
+                style={{ width: 150 }}
+                value={exportFilters.assignee || undefined}
+                onChange={(value) => setExportFilters({ ...exportFilters, assignee: value })}
+                allowClear
+              >
+                {engineers.map(e => (
+                  <Option key={e.id} value={e.id}>{e.name}</Option>
+                ))}
+              </Select>
+              <Select
+                placeholder="选择优先级"
+                style={{ width: 120 }}
+                value={exportFilters.priority || undefined}
+                onChange={(value) => setExportFilters({ ...exportFilters, priority: value })}
+                allowClear
+              >
+                <Option value="P0">P0 - 紧急</Option>
+                <Option value="P1">P1 - 高</Option>
+                <Option value="P2">P2 - 中</Option>
+                <Option value="P3">P3 - 低</Option>
+              </Select>
+              <Select
+                placeholder="选择状态"
+                style={{ width: 120 }}
+                value={exportFilters.status || undefined}
+                onChange={(value) => setExportFilters({ ...exportFilters, status: value })}
+                allowClear
+              >
+                <Option value="pending">待分配</Option>
+                <Option value="assigned">已分配</Option>
+                <Option value="processing">处理中</Option>
+                <Option value="waiting_customer">待客户确认</Option>
+                <Option value="resolved">已解决</Option>
+                <Option value="closed">已关闭</Option>
+              </Select>
+            </Space>
+          </Space>
+        </div>
+        <div style={{ color: '#999', fontSize: 12 }}>
+          <p>导出字段说明：</p>
+          <ul>
+            <li>工单基本信息：编号、标题、客户、优先级、状态、负责人等</li>
+            <li>问题描述：工单的详细描述内容</li>
+            <li>解决方案：工单关闭时的最后回复内容</li>
+            <li>附件图片：回复中包含的图片链接</li>
+          </ul>
+        </div>
+      </Card>
 
       {/* 优先级分布 */}
       <Row gutter={16} style={{ marginBottom: 24 }}>

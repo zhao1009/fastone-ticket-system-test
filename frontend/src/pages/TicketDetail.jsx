@@ -1,10 +1,12 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useContext } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import {
   Descriptions, Tag, Card, List, Input, Button,
-  Space, Divider, Select, message, Timeline
+  Space, Divider, Select, message, Timeline, Image
 } from 'antd'
-import { SendOutlined, ArrowLeftOutlined } from '@ant-design/icons'
+import { SendOutlined, ArrowLeftOutlined, PictureOutlined, CloseCircleOutlined } from '@ant-design/icons'
+import ReactMarkdown from 'react-markdown'
+import { UserContext } from '../main'
 
 const { Option } = Select
 const { TextArea } = Input
@@ -22,9 +24,11 @@ const statusOptions = [
 export default function TicketDetail() {
   const { id } = useParams()
   const navigate = useNavigate()
+  const { user, isAdmin } = useContext(UserContext)
   const [ticket, setTicket] = useState(null)
   const [loading, setLoading] = useState(true)
   const [replyContent, setReplyContent] = useState('')
+  const [replyImages, setReplyImages] = useState([])
   const [engineers, setEngineers] = useState([])
 
   useEffect(() => {
@@ -54,9 +58,40 @@ export default function TicketDetail() {
     }
   }
 
-  const handleReply = async () => {
-    if (!replyContent.trim()) {
-      message.warning('请输入回复内容')
+  const handleImageUpload = async (file) => {
+    const formData = new FormData()
+    formData.append('file', file)
+    
+    try {
+      const res = await fetch('/api/upload', {
+        method: 'POST',
+        body: formData
+      })
+      const data = await res.json()
+      if (res.ok) {
+        setReplyImages([...replyImages, data.url])
+        // 在内容中插入图片 markdown
+        const imageMarkdown = `\n![${file.name}](${data.url})\n`
+        setReplyContent(replyContent + imageMarkdown)
+        return true
+      } else {
+        message.error('上传失败：' + data.error)
+        return false
+      }
+    } catch (error) {
+      message.error('上传失败：' + error.message)
+      return false
+    }
+  }
+
+  const handleReply = async (isInternal = false, closeTicket = false) => {
+    if (!replyContent.trim() && replyImages.length === 0) {
+      message.warning('请输入回复内容或上传图片')
+      return
+    }
+
+    if (!user) {
+      message.error('请先登录')
       return
     }
 
@@ -66,16 +101,19 @@ export default function TicketDetail() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           content: replyContent,
-          senderId: 'current_user',
-          senderName: '工程师',
+          senderId: user.id,
+          senderName: user.name,
           senderType: 'engineer',
-          visibility: 'public'
+          visibility: isInternal ? 'internal' : 'public',
+          // 图片已经包含在 content 的 markdown 中，不需要单独保存 attachments
+          closeTicket
         })
       })
 
       if (res.ok) {
-        message.success('回复已发送')
+        message.success(closeTicket ? '回复已发送，工单已关闭' : isInternal ? '内部备注已添加' : '回复已发送')
         setReplyContent('')
+        setReplyImages([])
         fetchTicket()
       } else {
         message.error('发送失败')
@@ -137,8 +175,13 @@ export default function TicketDetail() {
       </Button>
       <Divider />
 
+      {/* 工单标题 */}
+      <div style={{ marginBottom: 16, padding: '16px', background: '#f0f5ff', borderRadius: 8, borderLeft: '4px solid #1890ff' }}>
+        <div style={{ fontSize: 16, fontWeight: 500, color: '#1f1f1f' }}>{ticket.title}</div>
+      </div>
+
       {/* 工单信息 */}
-      <Card title="工单详情" style={{ marginBottom: 24 }}>
+      <Card style={{ marginBottom: 24 }}>
         <Descriptions column={3} bordered>
           <Descriptions.Item label="工单编号">{ticket.id}</Descriptions.Item>
           <Descriptions.Item label="优先级">
@@ -177,7 +220,21 @@ export default function TicketDetail() {
         </Descriptions>
         <Divider />
         <div><strong>问题描述：</strong></div>
-        <p style={{ marginTop: 8 }}>{ticket.description}</p>
+        <div style={{ marginTop: 8 }}>
+          <ReactMarkdown
+            components={{
+              img: ({ node, ...props }) => (
+                <Image 
+                  {...props} 
+                  style={{ maxWidth: '100%', maxHeight: 400, borderRadius: 4 }}
+                  preview={{ mask: '点击放大' }}
+                />
+              )
+            }}
+          >
+            {ticket.description || ''}
+          </ReactMarkdown>
+        </div>
       </Card>
 
       {/* 消息记录 */}
@@ -192,7 +249,24 @@ export default function TicketDetail() {
                   {msg.senderName} · {new Date(msg.createdAt).toLocaleString('zh-CN')}
                   {msg.visibility === 'internal' && <Tag color="purple">内部</Tag>}
                 </div>
-                <div style={{ marginTop: 8, whiteSpace: 'pre-wrap' }}>{msg.content}</div>
+                <div style={{ marginTop: 8 }}>
+                  <ReactMarkdown
+                    components={{
+                      img: ({ node, ...props }) => (
+                        <Image 
+                          {...props} 
+                          style={{ maxWidth: '100%', maxHeight: 400, borderRadius: 4 }}
+                          preview={{ 
+                            mask: '点击放大',
+                            maskClassName: 'image-preview-mask'
+                          }}
+                        />
+                      )
+                    }}
+                  >
+                    {msg.content}
+                  </ReactMarkdown>
+                </div>
               </div>
             )
           }))}
@@ -201,17 +275,95 @@ export default function TicketDetail() {
 
       {/* 回复输入框 */}
       <Card title="回复">
-        <TextArea
-          rows={4}
-          value={replyContent}
-          onChange={(e) => setReplyContent(e.target.value)}
-          placeholder="输入回复内容..."
-        />
-        <div style={{ marginTop: 16, textAlign: 'right' }}>
+        <div onPaste={async (e) => {
+          const items = e.clipboardData.items
+          for (const item of items) {
+            if (item.type.startsWith('image/')) {
+              e.preventDefault()
+              const file = item.getAsFile()
+              const formData = new FormData()
+              formData.append('file', file)
+              
+              try {
+                const res = await fetch('/api/upload', {
+                  method: 'POST',
+                  body: formData
+                })
+                const data = await res.json()
+                if (res.ok) {
+                  const imageMarkdown = `\n![image](${data.url})\n`
+                  setReplyContent(prev => prev + imageMarkdown)
+                  setReplyImages(prev => [...prev, data.url])
+                  message.success('图片已粘贴')
+                }
+              } catch (error) {
+                message.error('图片上传失败')
+              }
+              break
+            }
+          }
+        }}>
+          <TextArea
+            rows={4}
+            value={replyContent}
+            onChange={(e) => setReplyContent(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.ctrlKey && e.key === 'Enter') {
+                handleReply(false)
+              }
+            }}
+            placeholder="输入回复内容，支持 Markdown 格式，可直接粘贴图片..."
+          />
+        </div>
+        
+        {/* 提示文字 */}
+        <div style={{ marginTop: 4, fontSize: 12, color: '#999' }}>
+          提示：可直接粘贴截图，支持 Ctrl+Enter 快速发送
+        </div>
+        
+        {/* Markdown 预览 */}
+        {replyContent && (
+          <div style={{ marginTop: 12, padding: 12, background: '#f5f5f5', borderRadius: 4 }}>
+            <div style={{ fontSize: 12, color: '#666', marginBottom: 8 }}>预览：</div>
+            <ReactMarkdown
+              components={{
+                img: ({ node, ...props }) => (
+                  <img 
+                    {...props} 
+                    style={{ maxWidth: '100%', maxHeight: 200, borderRadius: 4 }}
+                  />
+                )
+              }}
+            >
+              {replyContent}
+            </ReactMarkdown>
+          </div>
+        )}
+        
+        <div style={{ marginTop: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <Space>
-            <Button>添加内部备注</Button>
-            <Button type="primary" icon={<SendOutlined />} onClick={handleReply}>
+            <input
+              type="file"
+              accept="image/*"
+              style={{ display: 'none' }}
+              id="image-upload"
+              onChange={(e) => {
+                if (e.target.files?.[0]) {
+                  handleImageUpload(e.target.files[0])
+                }
+              }}
+            />
+            <Button icon={<PictureOutlined />} onClick={() => document.getElementById('image-upload').click()}>
+              上传图片
+            </Button>
+          </Space>
+          <Space>
+            <Button onClick={() => handleReply(true)}>添加内部备注</Button>
+            <Button type="primary" icon={<SendOutlined />} onClick={() => handleReply(false)}>
               发送回复
+            </Button>
+            <Button type="primary" danger icon={<CloseCircleOutlined />} onClick={() => handleReply(false, true)}>
+              回复并关闭
             </Button>
           </Space>
         </div>

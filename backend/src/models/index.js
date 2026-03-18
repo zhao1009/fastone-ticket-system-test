@@ -1,5 +1,6 @@
 const sequelize = require('../config/database');
 const { DataTypes } = require('sequelize');
+const Config = require('./config');
 
 // Ticket 模型
 const Ticket = sequelize.define('Ticket', {
@@ -79,6 +80,7 @@ const Engineer = sequelize.define('Engineer', {
   id: { type: DataTypes.STRING(64), primaryKey: true },
   name: { type: DataTypes.STRING(128), allowNull: false },
   email: { type: DataTypes.STRING(128), unique: true },
+  password: { type: DataTypes.STRING(255), allowNull: false },
   role: { 
     type: DataTypes.ENUM('engineer', 'senior', 'admin', 'super_admin'),
     defaultValue: 'engineer'
@@ -121,4 +123,4 @@ Message.belongsTo(Ticket, { foreignKey: 'ticketId' });
 Ticket.belongsTo(Engineer, { foreignKey: 'assigneeId', as: 'assignee' });
 Ticket.belongsTo(Customer, { foreignKey: 'customerId' });
 
-module.exports = { sequelize, Ticket, Message, Engineer, Customer };
+module.exports = { sequelize, Ticket, Message, Engineer, Customer, Config };

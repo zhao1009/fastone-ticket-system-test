@@ -6,13 +6,15 @@ const axios = require('axios');
 // 飞书 Webhook 接收
 router.post('/feishu', async (req, res) => {
   try {
+    // 调试：记录所有请求
+    console.log('[Feishu Webhook] 收到请求:', JSON.stringify(req.body, null, 2));
+    
     const { schema, header, event } = req.body;
     
-    // 处理挑战验证
-    if (header && header.token === process.env.FEISHU_VERIFICATION_TOKEN) {
-      if (header.challenge) {
-        return res.json({ challenge: header.challenge });
-      }
+    // 处理挑战验证 (飞书首次配置 webhook 时会发送 challenge)
+    if (header && header.challenge) {
+      console.log('[Feishu] 返回 challenge:', header.challenge);
+      return res.json({ challenge: header.challenge });
     }
     
     if (!event || !event.message) {
@@ -26,6 +28,29 @@ router.post('/feishu', async (req, res) => {
     if (!text) {
       return res.json({ code: 0, msg: 'ok' });
     }
+    
+    // 触发规则：关键词触发 或 @机器人触发
+    const triggerKeywords = ['开case', '创建工单', '新建工单', '故障', '报错'];
+    const lowerText = text.toLowerCase();
+    
+    // 检查是否包含触发关键词
+    const hasTriggerKeyword = triggerKeywords.some(kw => lowerText.includes(kw.toLowerCase()));
+    
+    // 检查是否@了机器人（飞书消息中@会显示为 <at id="xxx">用户名</at> 或 @_user_1）
+    // 检测任何 @ 提及（包括 @机器人）
+    const isMentionBot = text.includes('<at') || text.includes('@_user') || /^@\w+/.test(text);
+    
+    console.log(`[Feishu Debug] 原始消息: "${text}"`);
+    console.log(`[Feishu Debug] 包含<at: ${text.includes('<at')}, 包含@_user: ${text.includes('@_user')}, 正则匹配: ${/^@\w+/.test(text)}`);
+    console.log(`[Feishu Debug] 关键词匹配: ${hasTriggerKeyword}, @匹配: ${isMentionBot}`);
+    
+    // 只有满足触发条件才创建工单
+    if (!hasTriggerKeyword && !isMentionBot) {
+      console.log(`[Feishu] 消息不包含触发条件，忽略`);
+      return res.json({ code: 0, msg: 'ok' });
+    }
+    
+    console.log(`[Feishu] 触发条件满足 - 关键词: ${hasTriggerKeyword}, @机器人: ${isMentionBot}`);
     
     // 获取发送者信息
     const senderId = messageData.sender?.sender_id?.union_id || messageData.sender?.sender_id?.open_id || 'unknown';
@@ -46,66 +71,37 @@ router.post('/feishu', async (req, res) => {
       });
     }
     
-    // 查找最近 30 分钟内的工单
-    const thirtyMinutesAgo = new Date(Date.now() - 30 * 60 * 1000);
-    const recentTicket = await Ticket.findOne({
-      where: {
-        customerId: customer.id,
-        channel: 'feishu',
-        sessionId: sessionId,
-        createdAt: { [require('sequelize').Op.gte]: thirtyMinutesAgo },
-        status: { [require('sequelize').Op.notIn'): ['closed', 'resolved'] }
-      },
-      order: [['createdAt', 'DESC']]
+    // 【已修改】取消30分钟追加机制，每次触发都创建新工单
+    const ticketId = `TK-${Date.now()}-${Math.random().toString(36).substr(2, 4).toUpperCase()}`;
+    const ticket = await Ticket.create({
+      id: ticketId,
+      title: text.substring(0, 50) + (text.length > 50 ? '...' : ''),
+      description: text,
+      customerId: customer.id,
+      customerName: customer.name,
+      channel: 'feishu',
+      channelUserId: senderId,
+      sessionId: sessionId,
+      priority: detectPriority(text),
+      status: 'pending',
+      stage: customer.stage
     });
     
-    let ticket;
-    if (recentTicket) {
-      // 追加消息到现有工单
-      await Message.create({
-        ticketId: recentTicket.id,
-        senderType: 'customer',
-        senderId: senderId,
-        senderName: senderName,
-        content: text,
-        sourceChannel: 'feishu',
-        visibility: 'public'
-      });
-      ticket = recentTicket;
-      console.log(`[Feishu] 消息追加到工单：${recentTicket.id}`);
-    } else {
-      // 创建新工单
-      const ticketId = `TK-${Date.now()}-${Math.random().toString(36).substr(2, 4).toUpperCase()}`;
-      ticket = await Ticket.create({
-        id: ticketId,
-        title: text.substring(0, 50) + (text.length > 50 ? '...' : ''),
-        description: text,
-        customerId: customer.id,
-        customerName: customer.name,
-        channel: 'feishu',
-        channelUserId: senderId,
-        sessionId: sessionId,
-        priority: detectPriority(text),
-        status: 'pending',
-        stage: customer.stage
-      });
-      
-      // 添加第一条消息
-      await Message.create({
-        ticketId: ticket.id,
-        senderType: 'customer',
-        senderId: senderId,
-        senderName: senderName,
-        content: text,
-        sourceChannel: 'feishu',
-        visibility: 'public'
-      });
-      
-      console.log(`[Feishu] 创建新工单：${ticketId}`);
-      
-      // 发送确认消息
-      await sendFeishuMessage(sessionId, chatType, `📝 工单已创建\n\n编号：${ticketId}\n标题：${ticket.title}\n\n我们会尽快处理，请稍候。`);
-    }
+    // 添加第一条消息
+    await Message.create({
+      ticketId: ticket.id,
+      senderType: 'customer',
+      senderId: senderId,
+      senderName: senderName,
+      content: text,
+      sourceChannel: 'feishu',
+      visibility: 'public'
+    });
+    
+    console.log(`[Feishu] 创建新工单：${ticketId}`);
+    
+    // 发送确认消息
+    await sendFeishuMessage(sessionId, chatType, `📝 工单已创建\n\n编号：${ticketId}\n标题：${ticket.title}\n\n我们会尽快处理，请稍候。`);
     
     res.json({ code: 0, data: { ticket_id: ticket.id } });
   } catch (error) {

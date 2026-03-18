@@ -8,23 +8,21 @@ router.get('/', async (req, res) => {
   try {
     const engineers = await Engineer.findAll({
       attributes: ['id', 'name', 'email', 'role', 'status', 'expertise', 'maxTickets'],
-      include: [{
-        model: Ticket,
-        as: 'assignee',
-        where: { status: { [Op.in]: ['assigned', 'processing', 'waiting_customer'] } },
-        required: false,
-        attributes: ['id']
-      }],
       order: [['createdAt', 'ASC']]
     });
     
-    // 计算每个工程师的当前工单数
-    const result = engineers.map(e => {
+    // 获取每个工程师的当前工单数
+    const result = await Promise.all(engineers.map(async (e) => {
       const data = e.toJSON();
-      data.currentTickets = data.assignees ? data.assignees.length : 0;
-      delete data.assignees;
+      const ticketCount = await Ticket.count({
+        where: {
+          assigneeId: e.id,
+          status: { [Op.in]: ['assigned', 'processing', 'waiting_customer'] }
+        }
+      });
+      data.currentTickets = ticketCount;
       return data;
-    });
+    }));
     
     res.json(result);
   } catch (error) {
@@ -35,34 +33,39 @@ router.get('/', async (req, res) => {
 // 获取工程师详情
 router.get('/:id', async (req, res) => {
   try {
-    const engineer = await Engineer.findByPk(req.params.id, {
-      include: [{
-        model: Ticket,
-        as: 'assignee',
-        where: { status: { [Op.in]: ['assigned', 'processing', 'waiting_customer'] } },
-        required: false
-      }]
-    });
+    const engineer = await Engineer.findByPk(req.params.id);
     
     if (!engineer) {
       return res.status(404).json({ error: 'Engineer not found' });
     }
     
-    res.json(engineer);
+    // 获取该工程师的工单
+    const tickets = await Ticket.findAll({
+      where: {
+        assigneeId: req.params.id,
+        status: { [Op.in]: ['assigned', 'processing', 'waiting_customer'] }
+      }
+    });
+    
+    const result = engineer.toJSON();
+    result.tickets = tickets;
+    
+    res.json(result);
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
 });
 
-// 创建/更新工程师
+// 创建工程师
 router.post('/', async (req, res) => {
   try {
-    const { id, name, email, role, expertise, regions, maxTickets, status } = req.body;
+    const { id, name, email, password, role, expertise, regions, maxTickets, status } = req.body;
     
-    const [engineer, created] = await Engineer.upsert({
+    const engineer = await Engineer.create({
       id: id || `eng_${Date.now()}`,
       name,
       email,
+      password: password || '123456',
       role: role || 'engineer',
       expertise: expertise || [],
       regions: regions || [],
@@ -70,7 +73,64 @@ router.post('/', async (req, res) => {
       status: status || 'active'
     });
     
-    res.status(created ? 201 : 200).json(engineer);
+    res.status(201).json(engineer);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// 更新工程师
+router.put('/:id', async (req, res) => {
+  try {
+    const { name, role, expertise, regions, maxTickets, status } = req.body;
+    
+    const engineer = await Engineer.findByPk(req.params.id);
+    if (!engineer) {
+      return res.status(404).json({ error: 'Engineer not found' });
+    }
+    
+    await engineer.update({
+      name,
+      role,
+      expertise: expertise || [],
+      regions: regions || [],
+      maxTickets,
+      status
+    });
+    
+    res.json(engineer);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// 删除工程师
+router.delete('/:id', async (req, res) => {
+  try {
+    const engineer = await Engineer.findByPk(req.params.id);
+    if (!engineer) {
+      return res.status(404).json({ error: 'Engineer not found' });
+    }
+    
+    await engineer.destroy();
+    res.json({ success: true });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// 修改密码
+router.put('/:id/password', async (req, res) => {
+  try {
+    const { password } = req.body;
+    
+    const engineer = await Engineer.findByPk(req.params.id);
+    if (!engineer) {
+      return res.status(404).json({ error: 'Engineer not found' });
+    }
+    
+    await engineer.update({ password });
+    res.json({ success: true });
   } catch (error) {
     res.status(500).json({ error: error.message });
   }

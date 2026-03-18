@@ -6,12 +6,53 @@ const { Op } = require('sequelize');
 // 获取工单列表
 router.get('/', async (req, res) => {
   try {
-    const { status, assigneeId, priority, page = 1, limit = 20 } = req.query;
+    const { status, assigneeId, priority, search, searchField = 'all', startDate, endDate, page = 1, limit = 20, userId, userRole } = req.query;
+    
+    console.log('Search params:', { search, searchField, status, priority, startDate, endDate });
     const where = {};
     
+    // 如果是工程师（非管理员），只能看到自己的工单
+    if (userId && userRole !== 'admin' && userRole !== 'super_admin') {
+      where.assigneeId = userId;
+    } else if (assigneeId) {
+      where.assigneeId = assigneeId;
+    }
+    
     if (status) where.status = status;
-    if (assigneeId) where.assigneeId = assigneeId;
     if (priority) where.priority = priority;
+    
+    // 时间范围筛选
+    if (startDate || endDate) {
+      where.createdAt = {};
+      if (startDate) {
+        where.createdAt[Op.gte] = new Date(startDate);
+      }
+      if (endDate) {
+        where.createdAt[Op.lte] = new Date(endDate + 'T23:59:59');
+      }
+    }
+    
+    // 搜索功能：支持指定字段或全部字段搜索
+    if (search) {
+      const searchConditions = [];
+      
+      if (searchField === 'all' || searchField === 'id') {
+        searchConditions.push({ id: { [Op.like]: `%${search}%` } });
+      }
+      if (searchField === 'all' || searchField === 'title') {
+        searchConditions.push({ title: { [Op.like]: `%${search}%` } });
+      }
+      if (searchField === 'all' || searchField === 'customerName') {
+        searchConditions.push({ customerName: { [Op.like]: `%${search}%` } });
+      }
+      if (searchField === 'all' || searchField === 'assigneeName') {
+        searchConditions.push({ assigneeName: { [Op.like]: `%${search}%` } });
+      }
+      
+      if (searchConditions.length > 0) {
+        where[Op.or] = searchConditions;
+      }
+    }
     
     const tickets = await Ticket.findAndCountAll({
       where,
@@ -55,9 +96,33 @@ router.get('/:id', async (req, res) => {
 // 创建工单
 router.post('/', async (req, res) => {
   try {
-    const ticket = await Ticket.create(req.body);
+    const { customerId, customerName, channel, channelUserId, assigneeId, assigneeName } = req.body;
+    
+    // 如果提供了客户ID，确保客户存在
+    if (customerId) {
+      let customer = await Customer.findByPk(customerId);
+      if (!customer) {
+        // 自动创建客户
+        await Customer.create({
+          id: customerId,
+          name: customerName || '未知客户',
+          stage: 'POC',
+          feishuUserId: channel === 'feishu' ? channelUserId : null
+        });
+      }
+    }
+    
+    // 如果指定了工程师，状态设为 assigned
+    const ticketData = { ...req.body };
+    if (assigneeId) {
+      ticketData.status = 'assigned';
+      ticketData.assignedAt = new Date();
+    }
+    
+    const ticket = await Ticket.create(ticketData);
     res.status(201).json(ticket);
   } catch (error) {
+    console.error('Create ticket error:', error);
     res.status(500).json({ error: error.message });
   }
 });
@@ -88,9 +153,9 @@ router.put('/:id/assign', async (req, res) => {
 // 回复工单
 router.post('/:id/reply', async (req, res) => {
   try {
-    const { content, senderId, senderName, senderType = 'engineer', visibility = 'public' } = req.body;
+    const { content, senderId, senderName, senderType = 'engineer', visibility = 'public', attachments, closeTicket } = req.body;
     
-    const message = await Message.create({
+    const messageData = {
       ticketId: req.params.id,
       senderType,
       senderId,
@@ -98,12 +163,37 @@ router.post('/:id/reply', async (req, res) => {
       content,
       visibility,
       sourceChannel: 'system'
-    });
+    };
     
-    // 如果工单是 pending 状态，改为 processing
+    // 如果有附件，保存到 attachments 字段
+    if (attachments && attachments.length > 0) {
+      messageData.attachments = attachments;
+    }
+    
+    const message = await Message.create(messageData);
+    
+    // 获取工单信息
     const ticket = await Ticket.findByPk(req.params.id);
-    if (ticket && ticket.status === 'pending') {
-      await ticket.update({ status: 'processing' });
+    
+    if (ticket) {
+      const updateData = {};
+      
+      // 如果需要关闭工单
+      if (closeTicket) {
+        updateData.status = 'closed';
+      }
+      // 如果被分配的工程师回复，且状态是 assigned，改为 processing
+      else if (ticket.assigneeId === senderId && ticket.status === 'assigned') {
+        updateData.status = 'processing';
+      }
+      // 如果工单是 pending 状态（未分配），改为 processing
+      else if (ticket.status === 'pending') {
+        updateData.status = 'processing';
+      }
+      
+      if (Object.keys(updateData).length > 0) {
+        await ticket.update(updateData);
+      }
     }
     
     res.json(message);
@@ -149,3 +239,5 @@ router.delete('/:id', async (req, res) => {
 });
 
 module.exports = router;
+
+// 注意：/customers 路由需要在 app.js 中单独注册，避免被 /:id 路由拦截

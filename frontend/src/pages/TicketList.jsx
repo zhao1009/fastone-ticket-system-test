@@ -1,9 +1,13 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useContext } from 'react'
 import { Link } from 'react-router-dom'
-import { Table, Tag, Input, Select, Button, Space } from 'antd'
-import { SearchOutlined, PlusOutlined } from '@ant-design/icons'
+import { Table, Tag, Input, Select, Button, Space, Modal, Form, message, Image, Card, DatePicker } from 'antd'
+import { SearchOutlined, PlusCircleOutlined, PictureOutlined } from '@ant-design/icons'
+import { UserContext } from '../main'
+import ReactMarkdown from 'react-markdown'
 
 const { Option } = Select
+const { TextArea } = Input
+const { RangePicker } = DatePicker
 
 // 优先级颜色映射
 const priorityColors = {
@@ -24,18 +28,54 @@ const statusMap = {
 }
 
 export default function TicketList() {
+  const { user, isAdmin } = useContext(UserContext)
   const [tickets, setTickets] = useState([])
   const [loading, setLoading] = useState(false)
   const [total, setTotal] = useState(0)
   const [filters, setFilters] = useState({
     status: '',
     priority: '',
-    search: ''
+    search: '',
+    searchField: 'all',
+    dateRange: null
   })
+  const [modalVisible, setModalVisible] = useState(false)
+  const [form] = Form.useForm()
+  
+  // 配置项状态
+  const [configs, setConfigs] = useState({
+    stage: [],
+    customerName: [],
+    productLine: [],
+    platformVersion: [],
+    deployRegion: [],
+    eventType: []
+  })
+  const [engineers, setEngineers] = useState([])
+  
+  // 问题描述中的图片
+  const [descriptionImages, setDescriptionImages] = useState([])
+  const [descriptionContent, setDescriptionContent] = useState('')
 
   useEffect(() => {
+    fetchConfigs()
+    fetchEngineers()
+  }, [])
+
+  // 监听筛选条件变化（状态、优先级），自动重新获取数据
+  useEffect(() => {
     fetchTickets()
-  }, [filters])
+  }, [filters.status, filters.priority])
+
+  // 搜索防抖处理
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      if (filters.search !== undefined) {
+        fetchTickets()
+      }
+    }, 500) // 500ms 防抖
+    return () => clearTimeout(timer)
+  }, [filters.search])
 
   const fetchTickets = async () => {
     setLoading(true)
@@ -43,6 +83,21 @@ export default function TicketList() {
       const params = new URLSearchParams()
       if (filters.status) params.append('status', filters.status)
       if (filters.priority) params.append('priority', filters.priority)
+      if (filters.search) {
+        params.append('search', filters.search)
+        params.append('searchField', filters.searchField || 'all')
+      }
+      // 时间范围
+      if (filters.dateRange && filters.dateRange.length === 2) {
+        params.append('startDate', filters.dateRange[0].format('YYYY-MM-DD'))
+        params.append('endDate', filters.dateRange[1].format('YYYY-MM-DD'))
+      }
+      
+      // 传递用户信息用于权限过滤
+      if (user) {
+        params.append('userId', user.id)
+        params.append('userRole', user.role)
+      }
       
       const res = await fetch(`/api/tickets?${params}`)
       const data = await res.json()
@@ -52,6 +107,118 @@ export default function TicketList() {
       console.error('Fetch tickets error:', error)
     } finally {
       setLoading(false)
+    }
+  }
+
+  const fetchConfigs = async () => {
+    try {
+      const res = await fetch('/api/configs')
+      const data = await res.json()
+      setConfigs({
+        stage: data.stage || [],
+        customerName: data.customerName || [],
+        productLine: data.productLine || [],
+        platformVersion: data.platformVersion || [],
+        deployRegion: data.deployRegion || [],
+        eventType: data.eventType || []
+      })
+    } catch (error) {
+      console.error('Fetch configs error:', error)
+    }
+  }
+
+  const fetchEngineers = async () => {
+    try {
+      const res = await fetch('/api/engineers')
+      const data = await res.json()
+      setEngineers(data)
+    } catch (error) {
+      console.error('Fetch engineers error:', error)
+    }
+  }
+
+  // 处理图片上传
+  const handleImageUpload = async (file) => {
+    const formData = new FormData()
+    formData.append('file', file)
+    
+    try {
+      const res = await fetch('/api/upload', {
+        method: 'POST',
+        body: formData
+      })
+      const data = await res.json()
+      if (res.ok) {
+        setDescriptionImages([...descriptionImages, data.url])
+        // 在内容中插入图片 markdown
+        const imageMarkdown = `\n![image](${data.url})\n`
+        const newContent = descriptionContent + imageMarkdown
+        setDescriptionContent(newContent)
+        form.setFieldsValue({ description: newContent })
+        return true
+      } else {
+        message.error('上传失败：' + data.error)
+        return false
+      }
+    } catch (error) {
+      message.error('上传失败：' + error.message)
+      return false
+    }
+  }
+
+  const handleCreateTicket = async (values) => {
+    try {
+      const ticketId = `TK-${Date.now()}-${Math.random().toString(36).substr(2, 4).toUpperCase()}`;
+      
+      // 获取选中的工程师信息
+      const selectedEngineer = values.assigneeId ? engineers.find(e => e.id === values.assigneeId) : null;
+      
+      // 只有管理员可以直接分配给其他工程师
+      // 工程师只能分配给自己
+      let assigneeId = values.assigneeId || null;
+      let assigneeName = selectedEngineer ? selectedEngineer.name : null;
+      
+      if (!isAdmin && assigneeId && assigneeId !== user.id) {
+        message.warning('您只能将工单分配给自己');
+        assigneeId = null;
+        assigneeName = null;
+      }
+      
+      const res = await fetch('/api/tickets', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: ticketId,
+          title: values.title,
+          description: values.description,
+          customerId: values.customerId || `cust_manual_${Date.now()}`,
+          customerName: values.customerName || '未知客户',
+          channel: values.channel || 'web',
+          priority: values.priority || 'P2',
+          status: 'pending',
+          stage: values.stage,
+          productLine: values.productLine,
+          platformVersion: values.platformVersion,
+          deployRegion: values.deployRegion,
+          category: values.eventType,
+          // 如果选择了工程师，直接分配
+          assigneeId: assigneeId,
+          assigneeName: assigneeName
+        })
+      })
+
+      if (res.ok) {
+        message.success('工单创建成功')
+        setModalVisible(false)
+        form.resetFields()
+        fetchTickets()
+      } else {
+        const errorData = await res.json().catch(() => ({}));
+        message.error('创建失败：' + (errorData.error || '未知错误'));
+        console.error('Create ticket error:', errorData);
+      }
+    } catch (error) {
+      message.error('创建失败：' + error.message)
     }
   }
 
@@ -101,6 +268,13 @@ export default function TicketList() {
       render: (name) => name || '-'
     },
     {
+      title: '创建时间',
+      dataIndex: 'createdAt',
+      key: 'createdAt',
+      width: 160,
+      render: (date) => date ? new Date(date).toLocaleString('zh-CN') : '-'
+    },
+    {
       title: '更新时间',
       dataIndex: 'updatedAt',
       key: 'updatedAt',
@@ -111,39 +285,73 @@ export default function TicketList() {
 
   return (
     <div>
-      <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'space-between' }}>
-        <Space>
-          <Input
-            placeholder="搜索工单..."
-            prefix={<SearchOutlined />}
-            style={{ width: 200 }}
-            onChange={(e) => setFilters({ ...filters, search: e.target.value })}
-          />
-          <Select
-            placeholder="状态"
-            style={{ width: 120 }}
-            allowClear
-            onChange={(value) => setFilters({ ...filters, status: value })}
-          >
-            <Option value="pending">待分配</Option>
-            <Option value="assigned">已分配</Option>
-            <Option value="processing">处理中</Option>
-            <Option value="resolved">已解决</Option>
-            <Option value="closed">已关闭</Option>
-          </Select>
-          <Select
-            placeholder="优先级"
-            style={{ width: 100 }}
-            allowClear
-            onChange={(value) => setFilters({ ...filters, priority: value })}
-          >
-            <Option value="P0">P0</Option>
-            <Option value="P1">P1</Option>
-            <Option value="P2">P2</Option>
-            <Option value="P3">P3</Option>
-          </Select>
+      {/* 搜索区域 */}
+      <Card style={{ marginBottom: 16 }}>
+        <Space direction="vertical" style={{ width: '100%' }}>
+          {/* 第一行：搜索范围和搜索框 */}
+          <Space>
+            <Select
+              placeholder="搜索范围"
+              style={{ width: 120 }}
+              value={filters.searchField}
+              onChange={(value) => setFilters({ ...filters, searchField: value })}
+            >
+              <Option value="all">全部字段</Option>
+              <Option value="id">工单编号</Option>
+              <Option value="title">标题</Option>
+              <Option value="customerName">客户名称</Option>
+              <Option value="assigneeName">负责人</Option>
+            </Select>
+            <Input
+              placeholder="搜索关键词..."
+              prefix={<SearchOutlined />}
+              style={{ width: 200 }}
+              value={filters.search}
+              onChange={(e) => setFilters({ ...filters, search: e.target.value })}
+              onPressEnter={() => fetchTickets()}
+              allowClear
+            />
+            <Button type="primary" icon={<SearchOutlined />} onClick={() => fetchTickets()}>
+              搜索
+            </Button>
+          </Space>
+          
+          {/* 第二行：筛选条件 */}
+          <Space>
+            <Select
+              placeholder="状态"
+              style={{ width: 120 }}
+              allowClear
+              onChange={(value) => setFilters({ ...filters, status: value })}
+            >
+              <Option value="pending">待分配</Option>
+              <Option value="assigned">已分配</Option>
+              <Option value="processing">处理中</Option>
+              <Option value="resolved">已解决</Option>
+              <Option value="closed">已关闭</Option>
+            </Select>
+            <Select
+              placeholder="优先级"
+              style={{ width: 100 }}
+              allowClear
+              onChange={(value) => setFilters({ ...filters, priority: value })}
+            >
+              <Option value="P0">P0</Option>
+              <Option value="P1">P1</Option>
+              <Option value="P2">P2</Option>
+              <Option value="P3">P3</Option>
+            </Select>
+            <RangePicker
+              placeholder={['开始日期', '结束日期']}
+              value={filters.dateRange}
+              onChange={(dates) => setFilters({ ...filters, dateRange: dates })}
+            />
+          </Space>
         </Space>
-        <Button type="primary" icon={<PlusOutlined />}>
+      </Card>
+
+      <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'flex-end' }}>
+        <Button type="primary" icon={<PlusCircleOutlined />} onClick={() => setModalVisible(true)}>
           新建工单
         </Button>
       </div>
@@ -159,6 +367,230 @@ export default function TicketList() {
           showTotal: (total) => `共 ${total} 条`
         }}
       />
+
+      {/* 新建工单弹窗 */}
+      <Modal
+        title="新建工单"
+        open={modalVisible}
+        onCancel={() => setModalVisible(false)}
+        onOk={() => form.submit()}
+        width={700}
+      >
+        <Form
+          form={form}
+          layout="vertical"
+          onFinish={handleCreateTicket}
+        >
+          <Form.Item
+            name="title"
+            label="工单标题"
+            rules={[{ required: true, message: '请输入工单标题' }]}
+          >
+            <Input placeholder="请输入工单标题" />
+          </Form.Item>
+          <Form.Item
+            name="description"
+            label="问题描述"
+            rules={[{ required: true, message: '请输入问题描述' }]}
+          >
+            <div onPaste={async (e) => {
+              const items = e.clipboardData.items
+              for (const item of items) {
+                if (item.type.startsWith('image/')) {
+                  e.preventDefault()
+                  const file = item.getAsFile()
+                  await handleImageUpload(file)
+                  break
+                }
+              }
+            }}>
+              <TextArea 
+                rows={4} 
+                placeholder="请输入问题描述，支持直接粘贴图片..."
+                value={descriptionContent}
+                onChange={(e) => {
+                  setDescriptionContent(e.target.value)
+                  form.setFieldsValue({ description: e.target.value })
+                }}
+              />
+            </div>
+          </Form.Item>
+          
+          {/* 图片预览 */}
+          {descriptionImages.length > 0 && (
+            <Form.Item label="已添加图片">
+              <Space wrap>
+                {descriptionImages.map((url, idx) => (
+                  <div key={idx} style={{ position: 'relative' }}>
+                    <Image 
+                      src={url} 
+                      alt={`upload-${idx}`} 
+                      style={{ width: 80, height: 80, objectFit: 'cover', borderRadius: 4 }}
+                      preview={{ mask: '查看' }}
+                    />
+                    <Button 
+                      size="small" 
+                      danger 
+                      style={{ position: 'absolute', top: -8, right: -8, padding: '0 4px', minWidth: 'auto' }}
+                      onClick={() => {
+                        setDescriptionImages(descriptionImages.filter((_, i) => i !== idx))
+                        // 从内容中移除该图片的 markdown
+                        const imgMarkdown = `![image](${url})`
+                        const newContent = descriptionContent.replace(imgMarkdown, '').trim()
+                        setDescriptionContent(newContent)
+                        form.setFieldsValue({ description: newContent })
+                      }}
+                    >
+                      ×
+                    </Button>
+                  </div>
+                ))}
+              </Space>
+            </Form.Item>
+          )}
+          
+          {/* 上传图片按钮 */}
+          <Form.Item>
+            <input
+              type="file"
+              accept="image/*"
+              style={{ display: 'none' }}
+              id="desc-image-upload"
+              onChange={(e) => {
+                if (e.target.files?.[0]) {
+                  handleImageUpload(e.target.files[0])
+                }
+              }}
+            />
+            <Button 
+              icon={<PictureOutlined />} 
+              onClick={() => document.getElementById('desc-image-upload').click()}
+            >
+              上传图片
+            </Button>
+            <span style={{ marginLeft: 8, color: '#999', fontSize: 12 }}>
+              或直接粘贴截图
+            </span>
+          </Form.Item>
+          <Form.Item
+            name="customerName"
+            label="客户名称"
+            rules={[{ required: true, message: '请选择客户名称' }]}
+          >
+            <Select placeholder="请选择客户" allowClear showSearch>
+              {configs.customerName?.map(item => (
+                <Option key={item.value} value={item.value}>{item.label}</Option>
+              ))}
+            </Select>
+          </Form.Item>
+          
+          {/* 只有管理员可以分配给任意工程师，工程师只能分配给自己 */}
+          {isAdmin ? (
+            <Form.Item
+              name="assigneeId"
+              label="分配给工程师（可选）"
+            >
+              <Select placeholder="请选择工程师（不选则为待分配）" allowClear>
+                {engineers.map(engineer => (
+                  <Option key={engineer.id} value={engineer.id}>{engineer.name}</Option>
+                ))}
+              </Select>
+            </Form.Item>
+          ) : (
+            <Form.Item
+              name="assigneeId"
+              label="分配给自己"
+              initialValue={user?.id}
+            >
+              <Select disabled>
+                <Option value={user?.id}>{user?.name}（我自己）</Option>
+              </Select>
+            </Form.Item>
+          )}
+          
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
+            <Form.Item
+              name="stage"
+              label="客户阶段"
+            >
+              <Select placeholder="请选择" allowClear>
+                {configs.stage.map(item => (
+                  <Option key={item.value} value={item.value}>{item.label}</Option>
+                ))}
+              </Select>
+            </Form.Item>
+            
+            <Form.Item
+              name="productLine"
+              label="产品线"
+            >
+              <Select placeholder="请选择" allowClear>
+                {configs.productLine.map(item => (
+                  <Option key={item.value} value={item.value}>{item.label}</Option>
+                ))}
+              </Select>
+            </Form.Item>
+            
+            <Form.Item
+              name="platformVersion"
+              label="平台版本"
+            >
+              <Select placeholder="请选择" allowClear>
+                {configs.platformVersion.map(item => (
+                  <Option key={item.value} value={item.value}>{item.label}</Option>
+                ))}
+              </Select>
+            </Form.Item>
+            
+            <Form.Item
+              name="deployRegion"
+              label="部署区域"
+            >
+              <Select placeholder="请选择" allowClear>
+                {configs.deployRegion.map(item => (
+                  <Option key={item.value} value={item.value}>{item.label}</Option>
+                ))}
+              </Select>
+            </Form.Item>
+          </div>
+          
+          <Form.Item
+            name="eventType"
+            label="事件类型"
+          >
+            <Select placeholder="请选择" allowClear>
+              {configs.eventType.map(item => (
+                <Option key={item.value} value={item.value}>{item.label}</Option>
+              ))}
+            </Select>
+          </Form.Item>
+          
+          <Form.Item
+            name="channel"
+            label="来源渠道"
+            initialValue="web"
+          >
+            <Select>
+              <Option value="web">Web</Option>
+              <Option value="feishu">飞书</Option>
+              <Option value="wechat">微信</Option>
+              <Option value="email">邮件</Option>
+            </Select>
+          </Form.Item>
+          <Form.Item
+            name="priority"
+            label="优先级"
+            initialValue="P2"
+          >
+            <Select>
+              <Option value="P0">P0 - 紧急</Option>
+              <Option value="P1">P1 - 高</Option>
+              <Option value="P2">P2 - 中</Option>
+              <Option value="P3">P3 - 低</Option>
+            </Select>
+          </Form.Item>
+        </Form>
+      </Modal>
     </div>
   )
 }

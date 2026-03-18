@@ -1,0 +1,39 @@
+# Dependencies
+backend/node_modules/
+frontend/node_modules/
+backend/package-lock.json
+frontend/package-lock.json
+
+# Environment variables
+backend/.env
+frontend/.env
+
+# Logs
+backend/backend.log
+frontend/frontend.log
+*.log
+
+# Database
+backend/database.sqlite
+backend/*.sqlite
+*.db
+
+# Build outputs
+frontend/dist/
+backend/dist/
+
+# Uploads
+backend/uploads/
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Test files
+test-flow.sh
