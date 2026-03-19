@@ -63,7 +63,8 @@ export default function Admin() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           ...values,
-          expertise: values.expertise ? values.expertise.split(',').map(s => s.trim()) : []
+          expertise: values.expertise ? values.expertise.split(',').map(s => s.trim()) : [],
+          regions: values.regions ? values.regions.split(',').map(s => s.trim()) : []
         })
       })
 
@@ -89,7 +90,8 @@ export default function Admin() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           ...values,
-          expertise: values.expertise ? values.expertise.split(',').map(s => s.trim()) : []
+          expertise: values.expertise ? values.expertise.split(',').map(s => s.trim()) : [],
+          regions: values.regions ? values.regions.split(',').map(s => s.trim()) : []
         })
       })
 
@@ -135,6 +137,7 @@ export default function Admin() {
       role: record.role,
       status: record.status,
       expertise: (record.expertise || []).join(', '),
+      regions: (record.regions || []).join(', '),
       maxTickets: record.maxTickets
     })
     setEngineerModalVisible(true)
@@ -278,9 +281,22 @@ export default function Admin() {
       )
     },
     {
-      title: '最大工单数',
-      dataIndex: 'maxTickets',
-      key: 'maxTickets'
+      title: '负责区域',
+      dataIndex: 'regions',
+      key: 'regions',
+      render: (regions) => (
+        <span>{(regions || []).join(', ') || '-'}</span>
+      )
+    },
+    {
+      title: '当前工单',
+      dataIndex: 'currentTickets',
+      key: 'currentTickets',
+      render: (count, record) => (
+        <span style={{ color: count >= record.maxTickets ? '#ff4d4f' : '#52c41a' }}>
+          {count || 0} / {record.maxTickets}
+        </span>
+      )
     },
     {
       title: '操作',
@@ -463,6 +479,12 @@ export default function Admin() {
             label="专长（用逗号分隔）"
           >
             <Input placeholder="例如：数据中台, AI平台, BI工具" />
+          </Form.Item>
+          <Form.Item
+            name="regions"
+            label="负责区域（用逗号分隔）"
+          >
+            <Input placeholder="例如：华北, 华东, 华南" />
           </Form.Item>
           <Form.Item
             name="maxTickets"
