@@ -23,12 +23,13 @@ router.get('/summary', async (req, res) => {
     }
     
     // 优化：使用单次查询获取所有统计数据
+    // 注意：使用下划线字段名（数据库实际字段名）
     const [statsResult] = await sequelize.query(`
       SELECT 
         COUNT(*) as total,
         SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) as pending,
         SUM(CASE WHEN status = 'processing' THEN 1 ELSE 0 END) as processing,
-        SUM(CASE WHEN status = 'resolved' AND resolvedAt >= :today THEN 1 ELSE 0 END) as resolvedToday
+        SUM(CASE WHEN status = 'resolved' AND resolved_at >= :today THEN 1 ELSE 0 END) as resolvedToday
       FROM tickets
       WHERE 1=1
       ${where.assigneeId ? 'AND assignee_id = :assigneeId' : ''}
@@ -126,6 +127,7 @@ router.get('/trend', async (req, res) => {
     const endDate = dayjs().endOf('day').toDate();
     
     // 优化：单次查询获取所有数据，在内存中分组
+    // 注意：使用下划线字段名（数据库实际字段名）
     const [createdData] = await sequelize.query(`
       SELECT 
         DATE(createdAt) as date,
@@ -140,11 +142,11 @@ router.get('/trend', async (req, res) => {
     
     const [resolvedData] = await sequelize.query(`
       SELECT 
-        DATE(resolvedAt) as date,
+        DATE(resolved_at) as date,
         COUNT(*) as count
       FROM tickets
-      WHERE resolvedAt >= :startDate AND resolvedAt <= :endDate
-      GROUP BY DATE(resolvedAt)
+      WHERE resolved_at >= :startDate AND resolved_at <= :endDate
+      GROUP BY DATE(resolved_at)
     `, {
       replacements: { startDate, endDate },
       type: sequelize.QueryTypes.SELECT
