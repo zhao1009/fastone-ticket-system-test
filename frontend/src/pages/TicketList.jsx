@@ -123,6 +123,7 @@ export default function TicketList() {
   const fetchConfigs = async () => {
     try {
       const res = await fetch('/api/configs')
+      if (!res.ok) throw new Error(`HTTP error! status: ${res.status}`)
       const data = await res.json()
       setConfigs({
         stage: data.stage || [],
@@ -134,16 +135,19 @@ export default function TicketList() {
       })
     } catch (error) {
       console.error('Fetch configs error:', error)
+      message.error('加载配置失败')
     }
   }
 
   const fetchEngineers = async () => {
     try {
       const res = await fetch('/api/engineers')
+      if (!res.ok) throw new Error(`HTTP error! status: ${res.status}`)
       const data = await res.json()
       setEngineers(data)
     } catch (error) {
       console.error('Fetch engineers error:', error)
+      message.error('加载工程师列表失败')
     }
   }
 
