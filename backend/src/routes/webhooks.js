@@ -72,7 +72,17 @@ router.post('/feishu', async (req, res) => {
     }
     
     // 【已修改】取消30分钟追加机制，每次触发都创建新工单
-    const ticketId = `TK-${Date.now()}-${Math.random().toString(36).substr(2, 4).toUpperCase()}`;
+    // 生成格式化时间戳: YYYYMMDDHHmmss
+    const now = new Date()
+    const timestamp = now.getFullYear().toString() +
+                     String(now.getMonth() + 1).padStart(2, '0') +
+                     String(now.getDate()).padStart(2, '0') +
+                     String(now.getHours()).padStart(2, '0') +
+                     String(now.getMinutes()).padStart(2, '0') +
+                     String(now.getSeconds()).padStart(2, '0')
+    const randomCode = Math.random().toString(36).substr(2, 4).toUpperCase()
+    const ticketId = `TK-${timestamp}-${randomCode}`;
+    
     const ticket = await Ticket.create({
       id: ticketId,
       title: text.substring(0, 50) + (text.length > 50 ? '...' : ''),
