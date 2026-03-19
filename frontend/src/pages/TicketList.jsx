@@ -182,7 +182,16 @@ export default function TicketList() {
 
   const handleCreateTicket = async (values) => {
     try {
-      const ticketId = `TK-${Date.now()}-${Math.random().toString(36).substr(2, 4).toUpperCase()}`;
+      // 生成格式化时间戳: YYYYMMDDHHmmss
+      const now = new Date()
+      const timestamp = now.getFullYear().toString() +
+                       String(now.getMonth() + 1).padStart(2, '0') +
+                       String(now.getDate()).padStart(2, '0') +
+                       String(now.getHours()).padStart(2, '0') +
+                       String(now.getMinutes()).padStart(2, '0') +
+                       String(now.getSeconds()).padStart(2, '0')
+      const randomCode = Math.random().toString(36).substr(2, 4).toUpperCase()
+      const ticketId = `TK-${timestamp}-${randomCode}`;
       
       // 获取选中的工程师信息
       const selectedEngineer = values.assigneeId ? engineers.find(e => e.id === values.assigneeId) : null;

@@ -7,7 +7,18 @@ const Ticket = sequelize.define('Ticket', {
   id: {
     type: DataTypes.STRING(32),
     primaryKey: true,
-    defaultValue: () => `TK-${Date.now()}-${Math.random().toString(36).substr(2, 4).toUpperCase()}`
+    defaultValue: () => {
+      // 生成格式化时间戳: YYYYMMDDHHmmss
+      const now = new Date()
+      const timestamp = now.getFullYear().toString() +
+                       String(now.getMonth() + 1).padStart(2, '0') +
+                       String(now.getDate()).padStart(2, '0') +
+                       String(now.getHours()).padStart(2, '0') +
+                       String(now.getMinutes()).padStart(2, '0') +
+                       String(now.getSeconds()).padStart(2, '0')
+      const randomCode = Math.random().toString(36).substr(2, 4).toUpperCase()
+      return `TK-${timestamp}-${randomCode}`
+    }
   },
   title: { type: DataTypes.STRING(255), allowNull: false },
   description: { type: DataTypes.TEXT },
