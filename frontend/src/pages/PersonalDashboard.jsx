@@ -30,10 +30,14 @@ export default function PersonalDashboard() {
       params.append('userRole', user.role)
       
       const res = await fetch(`/api/stats/summary?${params}`)
+      if (!res.ok) {
+        throw new Error(`HTTP error! status: ${res.status}`)
+      }
       const data = await res.json()
       setStats(data)
     } catch (error) {
       console.error('Fetch stats error:', error)
+      message.error('加载统计数据失败：' + error.message)
     } finally {
       setLoading(false)
     }

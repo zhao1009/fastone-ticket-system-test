@@ -39,10 +39,19 @@ export default function TicketDetail() {
   const fetchTicket = async () => {
     try {
       const res = await fetch(`/api/tickets/${id}`)
+      if (!res.ok) {
+        if (res.status === 404) {
+          message.error('工单不存在')
+        } else {
+          throw new Error(`HTTP error! status: ${res.status}`)
+        }
+        return
+      }
       const data = await res.json()
       setTicket(data)
     } catch (error) {
-      message.error('加载工单失败')
+      console.error('Fetch ticket error:', error)
+      message.error('加载工单失败：' + error.message)
     } finally {
       setLoading(false)
     }
@@ -51,10 +60,14 @@ export default function TicketDetail() {
   const fetchEngineers = async () => {
     try {
       const res = await fetch('/api/engineers')
+      if (!res.ok) {
+        throw new Error(`HTTP error! status: ${res.status}`)
+      }
       const data = await res.json()
       setEngineers(data)
     } catch (error) {
       console.error('Fetch engineers error:', error)
+      message.error('加载工程师列表失败')
     }
   }
 

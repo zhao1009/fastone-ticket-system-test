@@ -3,29 +3,43 @@ const router = express.Router();
 const { Engineer, Ticket } = require('../models');
 const { Op } = require('sequelize');
 
-// 获取工程师列表
+// 获取工程师列表 - 优化版本
 router.get('/', async (req, res) => {
   try {
     const engineers = await Engineer.findAll({
       attributes: ['id', 'name', 'email', 'role', 'status', 'expertise', 'maxTickets'],
-      order: [['createdAt', 'ASC']]
+      order: [['createdAt', 'ASC']],
+      raw: true
     });
     
-    // 获取每个工程师的当前工单数
-    const result = await Promise.all(engineers.map(async (e) => {
-      const data = e.toJSON();
-      const ticketCount = await Ticket.count({
-        where: {
-          assigneeId: e.id,
-          status: { [Op.in]: ['assigned', 'processing', 'waiting_customer'] }
-        }
-      });
-      data.currentTickets = ticketCount;
-      return data;
+    // 优化：使用聚合查询获取所有工程师的工单数
+    const ticketCounts = await Ticket.findAll({
+      attributes: [
+        'assigneeId',
+        [require('sequelize').fn('COUNT', require('sequelize').col('id')), 'count']
+      ],
+      where: {
+        status: { [Op.in]: ['assigned', 'processing', 'waiting_customer'] }
+      },
+      group: ['assigneeId'],
+      raw: true
+    });
+    
+    // 构建工单数映射
+    const countMap = ticketCounts.reduce((acc, item) => {
+      acc[item.assigneeId] = parseInt(item.count);
+      return acc;
+    }, {});
+    
+    // 合并数据
+    const result = engineers.map(e => ({
+      ...e,
+      currentTickets: countMap[e.id] || 0
     }));
     
     res.json(result);
   } catch (error) {
+    console.error('Get engineers error:', error);
     res.status(500).json({ error: error.message });
   }
 });

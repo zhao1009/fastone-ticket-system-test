@@ -62,20 +62,20 @@ export default function TicketList() {
     fetchEngineers()
   }, [])
 
-  // 监听筛选条件变化（状态、优先级），自动重新获取数据
+  // 监听筛选条件变化（状态、优先级、日期范围），自动重新获取数据
   useEffect(() => {
     fetchTickets()
-  }, [filters.status, filters.priority])
+  }, [filters.status, filters.priority, filters.dateRange])
 
-  // 搜索防抖处理
+  // 搜索防抖处理 - 增加延迟时间避免频繁请求
   useEffect(() => {
     const timer = setTimeout(() => {
       if (filters.search !== undefined) {
         fetchTickets()
       }
-    }, 500) // 500ms 防抖
+    }, 800) // 800ms 防抖，减少请求频率
     return () => clearTimeout(timer)
-  }, [filters.search])
+  }, [filters.search, filters.searchField])
 
   const fetchTickets = async () => {
     setLoading(true)
@@ -100,11 +100,15 @@ export default function TicketList() {
       }
       
       const res = await fetch(`/api/tickets?${params}`)
+      if (!res.ok) {
+        throw new Error(`HTTP error! status: ${res.status}`)
+      }
       const data = await res.json()
       setTickets(data.data || [])
       setTotal(data.total || 0)
     } catch (error) {
       console.error('Fetch tickets error:', error)
+      message.error('加载工单列表失败：' + error.message)
     } finally {
       setLoading(false)
     }
