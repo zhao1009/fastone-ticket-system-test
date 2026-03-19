@@ -43,7 +43,21 @@ const Ticket = sequelize.define('Ticket', {
   tableName: 'tickets',
   timestamps: true,
   createdAt: 'createdAt',
-  updatedAt: 'updatedAt'
+  updatedAt: 'updatedAt',
+  indexes: [
+    // 常用查询索引
+    { fields: ['status'] },
+    { fields: ['priority'] },
+    { fields: ['assignee_id'] },
+    { fields: ['customer_id'] },
+    { fields: ['createdAt'] },
+    { fields: ['resolvedAt'] },
+    // 复合索引 - 常用组合查询
+    { fields: ['status', 'assignee_id'] },
+    { fields: ['customer_id', 'createdAt'] },
+    { fields: ['status', 'createdAt'] },
+    { fields: ['priority', 'status'] }
+  ]
 });
 
 // Message 模型
@@ -72,7 +86,14 @@ const Message = sequelize.define('Message', {
   tableName: 'messages',
   timestamps: true,
   createdAt: 'createdAt',
-  updatedAt: false
+  updatedAt: false,
+  indexes: [
+    { fields: ['ticket_id'] },
+    { fields: ['sender_id'] },
+    { fields: ['createdAt'] },
+    { fields: ['ticket_id', 'createdAt'] },
+    { fields: ['sender_type', 'visibility'] }
+  ]
 });
 
 // Engineer 模型
