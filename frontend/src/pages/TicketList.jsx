@@ -64,18 +64,24 @@ export default function TicketList() {
 
   // 监听筛选条件变化（状态、优先级、日期范围），自动重新获取数据
   useEffect(() => {
-    fetchTickets()
-  }, [filters.status, filters.priority, filters.dateRange])
+    // 确保 user 已加载后再获取数据
+    if (user) {
+      fetchTickets()
+    }
+  }, [filters.status, filters.priority, filters.dateRange, user])
 
   // 搜索防抖处理 - 增加延迟时间避免频繁请求
   useEffect(() => {
+    // 确保 user 已加载后再获取数据
+    if (!user) return
+    
     const timer = setTimeout(() => {
       if (filters.search !== undefined) {
         fetchTickets()
       }
     }, 800) // 800ms 防抖，减少请求频率
     return () => clearTimeout(timer)
-  }, [filters.search, filters.searchField])
+  }, [filters.search, filters.searchField, user])
 
   const fetchTickets = async () => {
     setLoading(true)
