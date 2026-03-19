@@ -276,17 +276,29 @@ export default function Admin() {
       title: '专长',
       dataIndex: 'expertise',
       key: 'expertise',
-      render: (expertise) => (
-        <span>{(expertise || []).join(', ') || '-'}</span>
-      )
+      render: (expertise) => {
+        // 处理 expertise 可能是字符串或数组的情况
+        if (Array.isArray(expertise)) {
+          return <span>{expertise.join(', ') || '-'}</span>
+        } else if (typeof expertise === 'string') {
+          return <span>{expertise || '-'}</span>
+        }
+        return <span>-</span>
+      }
     },
     {
       title: '负责区域',
       dataIndex: 'regions',
       key: 'regions',
-      render: (regions) => (
-        <span>{(regions || []).join(', ') || '-'}</span>
-      )
+      render: (regions) => {
+        // 处理 regions 可能是字符串或数组的情况
+        if (Array.isArray(regions)) {
+          return <span>{regions.join(', ') || '-'}</span>
+        } else if (typeof regions === 'string') {
+          return <span>{regions || '-'}</span>
+        }
+        return <span>-</span>
+      }
     },
     {
       title: '当前工单',
