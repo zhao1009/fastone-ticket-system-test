@@ -101,8 +101,7 @@ const Engineer = sequelize.define('Engineer', {
     defaultValue: 'active'
   },
   expertise: { type: DataTypes.JSON },
-  regions: { type: DataTypes.JSON },
-  maxTickets: { type: DataTypes.INTEGER, field: 'max_tickets', defaultValue: 10 }
+  regions: { type: DataTypes.JSON }
 }, {
   tableName: 'engineers',
   timestamps: true

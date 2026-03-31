@@ -29,8 +29,7 @@ router.post('/login', async (req, res) => {
       email: engineer.email,
       role: engineer.role,
       status: engineer.status,
-      expertise: engineer.expertise,
-      maxTickets: engineer.maxTickets
+      expertise: engineer.expertise
     });
   } catch (error) {
     res.status(500).json({ error: error.message });

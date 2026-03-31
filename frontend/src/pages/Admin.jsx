@@ -130,15 +130,15 @@ export default function Admin() {
   }
 
   const openEditEngineerModal = (record) => {
+    console.log('Opening edit modal for:', record)
     setEditingEngineer(record)
     engineerForm.setFieldsValue({
       name: record.name,
       email: record.email,
       role: record.role,
       status: record.status,
-      expertise: (record.expertise || []).join(', '),
-      regions: (record.regions || []).join(', '),
-      maxTickets: record.maxTickets
+      expertise: Array.isArray(record.expertise) ? record.expertise.join(', ') : (record.expertise || ''),
+      regions: Array.isArray(record.regions) ? record.regions.join(', ') : (record.regions || '')
     })
     setEngineerModalVisible(true)
   }
@@ -304,10 +304,8 @@ export default function Admin() {
       title: '当前工单',
       dataIndex: 'currentTickets',
       key: 'currentTickets',
-      render: (count, record) => (
-        <span style={{ color: count >= record.maxTickets ? '#ff4d4f' : '#52c41a' }}>
-          {count || 0} / {record.maxTickets}
-        </span>
+      render: (count) => (
+        <span style={{ color: '#52c41a' }}>{count || 0}</span>
       )
     },
     {
@@ -316,8 +314,26 @@ export default function Admin() {
       width: 200,
       render: (_, record) => (
         <Space>
-          <Button icon={<EditOutlined />} size="small" onClick={() => openEditEngineerModal(record)}>编辑</Button>
-          <Button icon={<KeyOutlined />} size="small" onClick={() => openPasswordModal(record.id)}>密码</Button>
+          <Button 
+            icon={<EditOutlined />} 
+            size="small" 
+            onClick={(e) => {
+              e.stopPropagation()
+              openEditEngineerModal(record)
+            }}
+          >
+            编辑
+          </Button>
+          <Button 
+            icon={<KeyOutlined />} 
+            size="small" 
+            onClick={(e) => {
+              e.stopPropagation()
+              openPasswordModal(record.id)
+            }}
+          >
+            密码
+          </Button>
           <Popconfirm
             title="确定删除此工程师吗？"
             onConfirm={() => handleDeleteEngineer(record.id)}
@@ -498,13 +514,7 @@ export default function Admin() {
           >
             <Input placeholder="例如：华北, 华东, 华南" />
           </Form.Item>
-          <Form.Item
-            name="maxTickets"
-            label="最大并发工单数"
-            initialValue={10}
-          >
-            <Input type="number" min={1} max={50} />
-          </Form.Item>
+
         </Form>
       </Modal>
 

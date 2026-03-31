@@ -7,7 +7,7 @@ const { Op } = require('sequelize');
 router.get('/', async (req, res) => {
   try {
     const engineers = await Engineer.findAll({
-      attributes: ['id', 'name', 'email', 'role', 'status', 'expertise', 'maxTickets'],
+      attributes: ['id', 'name', 'email', 'role', 'status', 'expertise', 'regions'],
       order: [['createdAt', 'ASC']],
       raw: true
     });
@@ -73,7 +73,7 @@ router.get('/:id', async (req, res) => {
 // 创建工程师
 router.post('/', async (req, res) => {
   try {
-    const { id, name, email, password, role, expertise, regions, maxTickets, status } = req.body;
+    const { id, name, email, password, role, expertise, regions, status } = req.body;
     
     const engineer = await Engineer.create({
       id: id || `eng_${Date.now()}`,
@@ -83,7 +83,6 @@ router.post('/', async (req, res) => {
       role: role || 'engineer',
       expertise: expertise || [],
       regions: regions || [],
-      maxTickets: maxTickets || 10,
       status: status || 'active'
     });
     
@@ -96,7 +95,7 @@ router.post('/', async (req, res) => {
 // 更新工程师
 router.put('/:id', async (req, res) => {
   try {
-    const { name, role, expertise, regions, maxTickets, status } = req.body;
+    const { name, role, expertise, regions, status } = req.body;
     
     const engineer = await Engineer.findByPk(req.params.id);
     if (!engineer) {
@@ -108,7 +107,6 @@ router.put('/:id', async (req, res) => {
       role,
       expertise: expertise || [],
       regions: regions || [],
-      maxTickets,
       status
     });
     

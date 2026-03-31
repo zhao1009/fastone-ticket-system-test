@@ -95,12 +95,43 @@ router.get('/summary', async (req, res) => {
       tickets: workloadMap[e.id] || 0
     }));
     
+    // 超过两周未关闭的工单统计
+    const twoWeeksAgo = dayjs().subtract(14, 'day').toDate();
+    const [overdueResult] = await sequelize.query(`
+      SELECT 
+        COUNT(*) as count,
+        SUM(CASE WHEN status IN ('pending', 'assigned', 'processing', 'waiting_customer') THEN 1 ELSE 0 END) as openCount
+      FROM tickets
+      WHERE createdAt < :twoWeeksAgo
+      ${where.assigneeId ? 'AND assignee_id = :assigneeId' : ''}
+    `, {
+      replacements: { 
+        twoWeeksAgo: twoWeeksAgo.toISOString(),
+        assigneeId: where.assigneeId 
+      },
+      type: sequelize.QueryTypes.SELECT
+    });
+    
+    // 获取超过两周未关闭的工单详情（前10条）
+    const overdueTickets = await Ticket.findAll({
+      where: {
+        ...where,
+        createdAt: { [Op.lt]: twoWeeksAgo },
+        status: { [Op.in]: ['pending', 'assigned', 'processing', 'waiting_customer'] }
+      },
+      attributes: ['id', 'title', 'customerName', 'priority', 'status', 'assigneeName', 'createdAt'],
+      order: [['createdAt', 'ASC']],
+      limit: 10,
+      raw: true
+    });
+    
     res.json({
       overview: {
         total: parseInt(statsResult.total),
         pending: parseInt(statsResult.pending),
         processing: parseInt(statsResult.processing),
-        resolvedToday: parseInt(statsResult.resolvedToday)
+        resolvedToday: parseInt(statsResult.resolvedToday),
+        overdueTwoWeeks: parseInt(overdueResult.openCount) || 0
       },
       byPriority: byPriority.reduce((acc, item) => {
         acc[item.priority] = parseInt(item.count);
@@ -111,6 +142,10 @@ router.get('/summary', async (req, res) => {
         return acc;
       }, {}),
       engineerWorkload,
+      overdueTickets: overdueTickets.map(t => ({
+        ...t,
+        daysOpen: dayjs().diff(dayjs(t.createdAt), 'day')
+      })),
       timestamp: now.toISOString()
     });
   } catch (error) {

@@ -5,7 +5,8 @@ import {
   CheckCircleOutlined,
   ClockCircleOutlined,
   UserOutlined,
-  DownloadOutlined
+  DownloadOutlined,
+  WarningOutlined
 } from '@ant-design/icons'
 import { UserContext } from '../main'
 
@@ -134,7 +135,7 @@ export default function Dashboard() {
     <div>
       {/* 概览卡片 */}
       <Row gutter={16} style={{ marginBottom: 24 }}>
-        <Col span={6}>
+        <Col span={4}>
           <Card>
             <Statistic
               title="总工单数"
@@ -144,7 +145,7 @@ export default function Dashboard() {
             />
           </Card>
         </Col>
-        <Col span={6}>
+        <Col span={4}>
           <Card>
             <Statistic
               title="待分配"
@@ -154,7 +155,7 @@ export default function Dashboard() {
             />
           </Card>
         </Col>
-        <Col span={6}>
+        <Col span={4}>
           <Card>
             <Statistic
               title="处理中"
@@ -164,13 +165,23 @@ export default function Dashboard() {
             />
           </Card>
         </Col>
-        <Col span={6}>
+        <Col span={4}>
           <Card>
             <Statistic
               title="今日解决"
               value={overview.resolvedToday}
               prefix={<CheckCircleOutlined />}
               valueStyle={{ color: '#52c41a' }}
+            />
+          </Card>
+        </Col>
+        <Col span={8}>
+          <Card>
+            <Statistic
+              title="超过两周未关闭"
+              value={overview.overdueTwoWeeks || 0}
+              prefix={<WarningOutlined />}
+              valueStyle={{ color: '#ff4d4f', fontWeight: 'bold' }}
             />
           </Card>
         </Col>
@@ -322,6 +333,75 @@ export default function Dashboard() {
           </Card>
         </Col>
       </Row>
+
+      {/* 超过两周未关闭工单 */}
+      {stats.overdueTickets && stats.overdueTickets.length > 0 && (
+        <Card 
+          title="超过两周未关闭工单" 
+          style={{ marginBottom: 24 }}
+          extra={<Tag color="red">共 {overview.overdueTwoWeeks || 0} 个</Tag>}
+        >
+          <Table
+            dataSource={stats.overdueTickets}
+            pagination={false}
+            size="small"
+            rowKey="id"
+            columns={[
+              {
+                title: '工单编号',
+                dataIndex: 'id',
+                width: 180
+              },
+              {
+                title: '标题',
+                dataIndex: 'title',
+                ellipsis: true
+              },
+              {
+                title: '客户',
+                dataIndex: 'customerName',
+                width: 120
+              },
+              {
+                title: '优先级',
+                dataIndex: 'priority',
+                width: 80,
+                render: (priority) => (
+                  <Tag color={priority === 'P0' ? 'red' : priority === 'P1' ? 'orange' : 'blue'}>
+                    {priority}
+                  </Tag>
+                )
+              },
+              {
+                title: '状态',
+                dataIndex: 'status',
+                width: 100,
+                render: (status) => {
+                  const map = {
+                    pending: '待分配',
+                    assigned: '已分配',
+                    processing: '处理中',
+                    waiting_customer: '待客户确认'
+                  }
+                  return map[status] || status
+                }
+              },
+              {
+                title: '负责人',
+                dataIndex: 'assigneeName',
+                width: 100,
+                render: (name) => name || '-'
+              },
+              {
+                title: '已开放天数',
+                dataIndex: 'daysOpen',
+                width: 100,
+                render: (days) => <Tag color="red">{days} 天</Tag>
+              }
+            ]}
+          />
+        </Card>
+      )}
 
       {/* 状态分布 */}
       <Card title="状态分布">
