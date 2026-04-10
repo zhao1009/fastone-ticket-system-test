@@ -1,7 +1,7 @@
 import { useState, useEffect, useContext } from 'react'
 import { Link } from 'react-router-dom'
 import { Table, Tag, Input, Select, Button, Space, Modal, Form, message, Image, Card, DatePicker } from 'antd'
-import { SearchOutlined, PlusCircleOutlined, PictureOutlined } from '@ant-design/icons'
+import { SearchOutlined, PlusCircleOutlined, PictureOutlined, ReloadOutlined } from '@ant-design/icons'
 import { UserContext } from '../main'
 import ReactMarkdown from 'react-markdown'
 
@@ -39,8 +39,16 @@ export default function TicketList() {
     searchField: 'all',
     dateRange: null
   })
+  const [pagination, setPagination] = useState({
+    current: 1,
+    pageSize: 20
+  })
   const [modalVisible, setModalVisible] = useState(false)
   const [form] = Form.useForm()
+  
+  // 客户列表（从飞书文档获取）
+  const [customers, setCustomers] = useState([])
+  const [customersLoading, setCustomersLoading] = useState(false)
   
   // 配置项状态
   const [configs, setConfigs] = useState({
@@ -58,6 +66,7 @@ export default function TicketList() {
   const [descriptionContent, setDescriptionContent] = useState('')
 
   useEffect(() => {
+    fetchCustomers()
     fetchConfigs()
     fetchEngineers()
   }, [])
@@ -66,7 +75,9 @@ export default function TicketList() {
   useEffect(() => {
     // 确保 user 已加载后再获取数据
     if (user) {
-      fetchTickets()
+      // 筛选条件变化时重置到第一页
+      setPagination(prev => ({ ...prev, current: 1 }))
+      fetchTickets(1)
     }
   }, [filters.status, filters.priority, filters.dateRange, user])
 
@@ -77,16 +88,22 @@ export default function TicketList() {
     
     const timer = setTimeout(() => {
       if (filters.search !== undefined) {
-        fetchTickets()
+        // 搜索时重置到第一页
+        setPagination(prev => ({ ...prev, current: 1 }))
+        fetchTickets(1)
       }
     }, 800) // 800ms 防抖，减少请求频率
     return () => clearTimeout(timer)
   }, [filters.search, filters.searchField, user])
 
-  const fetchTickets = async () => {
+  const fetchTickets = async (page = pagination.current) => {
     setLoading(true)
     try {
       const params = new URLSearchParams()
+      // 添加分页参数
+      params.append('page', page)
+      params.append('limit', pagination.pageSize)
+      
       if (filters.status) params.append('status', filters.status)
       if (filters.priority) params.append('priority', filters.priority)
       if (filters.search) {
@@ -117,6 +134,22 @@ export default function TicketList() {
       message.error('加载工单列表失败：' + error.message)
     } finally {
       setLoading(false)
+    }
+  }
+
+  // 从飞书文档获取客户列表
+  const fetchCustomers = async () => {
+    setCustomersLoading(true)
+    try {
+      const res = await fetch('/api/tickets/customers')
+      if (!res.ok) throw new Error(`HTTP error! status: ${res.status}`)
+      const data = await res.json()
+      setCustomers(data || [])
+    } catch (error) {
+      console.error('Fetch customers error:', error)
+      message.error('加载客户列表失败：' + error.message)
+    } finally {
+      setCustomersLoading(false)
     }
   }
 
@@ -180,6 +213,39 @@ export default function TicketList() {
     }
   }
 
+  // 处理客户选择变化 - 自动填充客户信息
+  const handleCustomerChange = (customerId) => {
+    if (!customerId) {
+      // 清空自动填充的字段
+      form.setFieldsValue({
+        stage: undefined,
+        productLine: undefined,
+        platformVersion: undefined,
+        deployRegion: undefined
+      })
+      return
+    }
+    
+    const customer = customers.find(c => c.value === customerId)
+    if (customer) {
+      // 自动填充客户信息
+      const updates = {}
+      if (customer.stage) updates.stage = customer.stage
+      if (customer.productLines) {
+        // productLines 可能是字符串或数组
+        updates.productLine = Array.isArray(customer.productLines)
+          ? customer.productLines[0]
+          : customer.productLines
+      }
+      if (customer.platformVersion) updates.platformVersion = customer.platformVersion
+      if (customer.deployRegion) updates.deployRegion = customer.deployRegion
+
+      form.setFieldsValue(updates)
+
+      message.success(`已自动填充客户信息：${customer.label}`)
+    }
+  }
+
   const handleCreateTicket = async (values) => {
     try {
       // 生成格式化时间戳: YYYYMMDDHHmmss
@@ -207,6 +273,9 @@ export default function TicketList() {
         assigneeName = null;
       }
       
+      // 获取客户信息
+      const customer = customers.find(c => c.value === values.customerId);
+      
       const res = await fetch('/api/tickets', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -215,7 +284,7 @@ export default function TicketList() {
           title: values.title,
           description: values.description,
           customerId: values.customerId || `cust_manual_${Date.now()}`,
-          customerName: values.customerName || '未知客户',
+          customerName: customer ? customer.label : (values.customerName || '未知客户'),
           channel: values.channel || 'web',
           priority: values.priority || 'P2',
           status: 'pending',
@@ -331,10 +400,16 @@ export default function TicketList() {
               style={{ width: 200 }}
               value={filters.search}
               onChange={(e) => setFilters({ ...filters, search: e.target.value })}
-              onPressEnter={() => fetchTickets()}
+              onPressEnter={() => {
+                setPagination(prev => ({ ...prev, current: 1 }))
+                fetchTickets(1)
+              }}
               allowClear
             />
-            <Button type="primary" icon={<SearchOutlined />} onClick={() => fetchTickets()}>
+            <Button type="primary" icon={<SearchOutlined />} onClick={() => {
+              setPagination(prev => ({ ...prev, current: 1 }))
+              fetchTickets(1)
+            }}>
               搜索
             </Button>
           </Space>
@@ -386,8 +461,13 @@ export default function TicketList() {
         rowKey="id"
         pagination={{
           total,
-          pageSize: 20,
-          showTotal: (total) => `共 ${total} 条`
+          current: pagination.current,
+          pageSize: pagination.pageSize,
+          showTotal: (total) => `共 ${total} 条`,
+          onChange: (page, pageSize) => {
+            setPagination({ current: page, pageSize })
+            fetchTickets(page)
+          }
         }}
       />
 
@@ -496,15 +576,36 @@ export default function TicketList() {
             </span>
           </Form.Item>
           <Form.Item
-            name="customerName"
+            name="customerId"
             label="客户名称"
             rules={[{ required: true, message: '请选择客户名称' }]}
           >
-            <Select placeholder="请选择客户" allowClear showSearch>
-              {configs.customerName?.map(item => (
-                <Option key={item.value} value={item.value}>{item.label}</Option>
+            <Select
+              placeholder="请选择客户"
+              allowClear
+              showSearch
+              loading={customersLoading}
+              onChange={handleCustomerChange}
+              optionFilterProp="label"
+              optionLabelProp="label"
+            >
+              {customers.map(item => (
+                <Option key={item.value} value={item.value} label={item.label}>
+                  {item.label}
+                </Option>
               ))}
             </Select>
+            <Button 
+              icon={<ReloadOutlined />} 
+              onClick={fetchCustomers}
+              loading={customersLoading}
+              size="small"
+            >
+              刷新客户列表
+            </Button>
+            <span style={{ marginLeft: 8, color: '#999', fontSize: '12px' }}>
+              数据来自飞书文档
+            </span>
           </Form.Item>
           
           {/* 只有管理员可以分配给任意工程师，工程师只能分配给自己 */}

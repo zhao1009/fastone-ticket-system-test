@@ -18,7 +18,8 @@ app.use(express.urlencoded({ extended: true }));
 app.use('/uploads', express.static(path.join(__dirname, '../uploads')));
 
 // 数据库连接
-const { sequelize } = require('./models');
+const { sequelize, Customer } = require('./models');
+const feishuDocService = require('./services/feishuDocService');
 
 // 路由
 const ticketRoutes = require('./routes/tickets');
@@ -29,7 +30,7 @@ const configRoutes = require('./routes/configs');
 const authRoutes = require('./routes/auth');
 const uploadRoutes = require('./routes/upload');
 const wechatRoutes = require('./routes/wechat');
-const { Customer } = require('./models');
+const customerRoutes = require('./routes/customers');
 
 // 飞书 challenge 验证端点 - 放在最前面优先处理
 app.all('/api/webhook/feishu', (req, res, next) => {
@@ -58,13 +59,12 @@ app.all('/api/webhook/feishu', (req, res, next) => {
   next();
 });
 
-// 客户列表路由（需要在 ticketRoutes 之前注册，避免被 /:id 拦截）
+// 客户列表路由（用于新建工单时的下拉选择）
+// 注意：这个路由返回带详细信息的客户列表，供前端自动填充使用
 app.get('/api/tickets/customers', async (req, res) => {
   try {
-    const customers = await Customer.findAll({
-      attributes: ['id', 'name'],
-      order: [['name', 'ASC']]
-    });
+    // 使用新的getOptions方法获取带详细信息的客户列表
+    const customers = await Customer.getOptions();
     res.json(customers);
   } catch (error) {
     console.error('Get customers error:', error);
@@ -72,7 +72,9 @@ app.get('/api/tickets/customers', async (req, res) => {
   }
 });
 
+// 注册路由
 app.use('/api/tickets', ticketRoutes);
+app.use('/api/customers', customerRoutes);
 app.use('/api/webhook', webhookRoutes);
 app.use('/api/webhook', wechatRoutes);
 app.use('/api/engineers', engineerRoutes);
@@ -83,7 +85,11 @@ app.use('/api/upload', uploadRoutes);
 
 // 健康检查
 app.get('/health', (req, res) => {
-  res.json({ status: 'ok', timestamp: new Date().toISOString() });
+  res.json({ 
+    status: 'ok', 
+    timestamp: new Date().toISOString(),
+    customerCache: Customer.getCacheStatus()
+  });
 });
 
 // 错误处理
@@ -99,6 +105,16 @@ async function startServer() {
     await sequelize.sync();
     console.log('Database synchronized successfully.');
     
+    // 初始化飞书客户数据
+    console.log('[Startup] 正在初始化飞书客户数据...');
+    try {
+      await feishuDocService.syncCustomers();
+      console.log('[Startup] 飞书客户数据初始化完成');
+    } catch (error) {
+      console.warn('[Startup] 飞书客户数据初始化失败（可能未配置）:', error.message);
+      console.log('[Startup] 将继续使用空客户列表启动');
+    }
+    
     app.listen(PORT, () => {
       console.log(`Server is running on port ${PORT}`);
       console.log(`API Documentation: http://localhost:${PORT}/health`);
@@ -108,4 +124,23 @@ async function startServer() {
   }
 }
 
-startServer();
+// 设置定时同步任务（如果配置了）
+function setupAutoSync() {
+  const syncInterval = parseInt(process.env.CUSTOMER_SYNC_INTERVAL);
+  if (syncInterval && syncInterval > 0) {
+    console.log(`[AutoSync] 设置自动同步任务，间隔: ${syncInterval}ms`);
+    setInterval(async () => {
+      try {
+        console.log('[AutoSync] 开始自动同步客户数据...');
+        await feishuDocService.syncCustomers();
+        console.log('[AutoSync] 自动同步完成');
+      } catch (error) {
+        console.error('[AutoSync] 自动同步失败:', error.message);
+      }
+    }, syncInterval);
+  }
+}
+
+startServer().then(() => {
+  setupAutoSync();
+});

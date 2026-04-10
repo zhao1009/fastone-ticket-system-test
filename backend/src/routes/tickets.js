@@ -87,7 +87,18 @@ router.get('/:id', async (req, res) => {
       return res.status(404).json({ error: 'Ticket not found' });
     }
     
-    res.json(ticket);
+    // 获取客户详细信息
+    let customerDetail = null;
+    if (ticket.customerId) {
+      customerDetail = await Customer.findByPk(ticket.customerId);
+    }
+    
+    const result = ticket.toJSON();
+    if (customerDetail) {
+      result.customerDetail = customerDetail;
+    }
+    
+    res.json(result);
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -98,29 +109,80 @@ router.post('/', async (req, res) => {
   try {
     const { customerId, customerName, channel, channelUserId, assigneeId, assigneeName } = req.body;
     
-    // 如果提供了客户ID，确保客户存在
+    let ticketData = { ...req.body };
+    
+    // 如果提供了客户ID，从飞书文档获取客户信息并自动填充
     if (customerId) {
-      let customer = await Customer.findByPk(customerId);
-      if (!customer) {
-        // 自动创建客户
-        await Customer.create({
-          id: customerId,
-          name: customerName || '未知客户',
-          stage: 'POC',
-          feishuUserId: channel === 'feishu' ? channelUserId : null
-        });
+      const customer = await Customer.findByPk(customerId);
+      
+      if (customer) {
+        // 自动填充客户相关信息
+        ticketData.customerName = customer.name;
+        ticketData.stage = customer.stage;
+        ticketData.deployRegion = customer.deployRegion;
+        ticketData.platformVersion = customer.platformVersion;
+        
+        // 如果工单没有指定产品线，使用客户的产品线
+        if (!ticketData.productLine && customer.productLines && customer.productLines.length > 0) {
+          ticketData.productLine = customer.productLines[0];
+        }
+        
+        console.log(`[CreateTicket] 自动填充客户信息: ${customer.name}, 阶段: ${customer.stage}, 区域: ${customer.deployRegion}`);
+      } else {
+        // 客户不存在，尝试用customerName查找
+        if (customerName) {
+          const customerByName = await Customer.findByName(customerName);
+          if (customerByName) {
+            ticketData.customerId = customerByName.id;
+            ticketData.customerName = customerByName.name;
+            ticketData.stage = customerByName.stage;
+            ticketData.deployRegion = customerByName.deployRegion;
+            ticketData.platformVersion = customerByName.platformVersion;
+            
+            if (!ticketData.productLine && customerByName.productLines && customerByName.productLines.length > 0) {
+              ticketData.productLine = customerByName.productLines[0];
+            }
+            
+            console.log(`[CreateTicket] 通过名称匹配客户: ${customerByName.name}`);
+          }
+        }
+      }
+    } else if (customerName) {
+      // 没有customerId但有customerName，尝试查找
+      const customer = await Customer.findByName(customerName);
+      if (customer) {
+        ticketData.customerId = customer.id;
+        ticketData.customerName = customer.name;
+        ticketData.stage = customer.stage;
+        ticketData.deployRegion = customer.deployRegion;
+        ticketData.platformVersion = customer.platformVersion;
+        
+        if (!ticketData.productLine && customer.productLines && customer.productLines.length > 0) {
+          ticketData.productLine = customer.productLines[0];
+        }
+        
+        console.log(`[CreateTicket] 通过名称匹配客户: ${customer.name}`);
       }
     }
     
     // 如果指定了工程师，状态设为 assigned
-    const ticketData = { ...req.body };
     if (assigneeId) {
       ticketData.status = 'assigned';
       ticketData.assignedAt = new Date();
     }
     
     const ticket = await Ticket.create(ticketData);
-    res.status(201).json(ticket);
+    
+    // 返回创建的工单，包含客户详情
+    const result = ticket.toJSON();
+    if (ticketData.customerId) {
+      const customerDetail = await Customer.findByPk(ticketData.customerId);
+      if (customerDetail) {
+        result.customerDetail = customerDetail;
+      }
+    }
+    
+    res.status(201).json(result);
   } catch (error) {
     console.error('Create ticket error:', error);
     res.status(500).json({ error: error.message });
