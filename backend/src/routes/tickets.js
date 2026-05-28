@@ -120,7 +120,7 @@ router.post('/', async (req, res) => {
         ticketData.customerName = customer.name;
         ticketData.stage = customer.stage;
         ticketData.deployRegion = customer.deployRegion;
-        ticketData.platformVersion = customer.platformVersion;
+        ticketData.platformVersion = customer.currentVersion || customer.platformVersion;
         
         // 如果工单没有指定产品线，使用客户的产品线
         if (!ticketData.productLine && customer.productLines && customer.productLines.length > 0) {
@@ -137,7 +137,7 @@ router.post('/', async (req, res) => {
             ticketData.customerName = customerByName.name;
             ticketData.stage = customerByName.stage;
             ticketData.deployRegion = customerByName.deployRegion;
-            ticketData.platformVersion = customerByName.platformVersion;
+            ticketData.platformVersion = customerByName.currentVersion || customerByName.platformVersion;
             
             if (!ticketData.productLine && customerByName.productLines && customerByName.productLines.length > 0) {
               ticketData.productLine = customerByName.productLines[0];
@@ -155,7 +155,7 @@ router.post('/', async (req, res) => {
         ticketData.customerName = customer.name;
         ticketData.stage = customer.stage;
         ticketData.deployRegion = customer.deployRegion;
-        ticketData.platformVersion = customer.platformVersion;
+        ticketData.platformVersion = customer.currentVersion || customer.platformVersion;
         
         if (!ticketData.productLine && customer.productLines && customer.productLines.length > 0) {
           ticketData.productLine = customer.productLines[0];

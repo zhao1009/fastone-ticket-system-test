@@ -45,11 +45,11 @@ export default function TicketList() {
   })
   const [modalVisible, setModalVisible] = useState(false)
   const [form] = Form.useForm()
-  
+
   // 客户列表（从飞书文档获取）
   const [customers, setCustomers] = useState([])
   const [customersLoading, setCustomersLoading] = useState(false)
-  
+
   // 配置项状态
   const [configs, setConfigs] = useState({
     stage: [],
@@ -60,7 +60,7 @@ export default function TicketList() {
     eventType: []
   })
   const [engineers, setEngineers] = useState([])
-  
+
   // 问题描述中的图片
   const [descriptionImages, setDescriptionImages] = useState([])
   const [descriptionContent, setDescriptionContent] = useState('')
@@ -85,7 +85,7 @@ export default function TicketList() {
   useEffect(() => {
     // 确保 user 已加载后再获取数据
     if (!user) return
-    
+
     const timer = setTimeout(() => {
       if (filters.search !== undefined) {
         // 搜索时重置到第一页
@@ -103,7 +103,7 @@ export default function TicketList() {
       // 添加分页参数
       params.append('page', page)
       params.append('limit', pagination.pageSize)
-      
+
       if (filters.status) params.append('status', filters.status)
       if (filters.priority) params.append('priority', filters.priority)
       if (filters.search) {
@@ -115,13 +115,13 @@ export default function TicketList() {
         params.append('startDate', filters.dateRange[0].format('YYYY-MM-DD'))
         params.append('endDate', filters.dateRange[1].format('YYYY-MM-DD'))
       }
-      
+
       // 传递用户信息用于权限过滤
       if (user) {
         params.append('userId', user.id)
         params.append('userRole', user.role)
       }
-      
+
       const res = await fetch(`/api/tickets?${params}`)
       if (!res.ok) {
         throw new Error(`HTTP error! status: ${res.status}`)
@@ -188,7 +188,7 @@ export default function TicketList() {
   const handleImageUpload = async (file) => {
     const formData = new FormData()
     formData.append('file', file)
-    
+
     try {
       const res = await fetch('/api/upload', {
         method: 'POST',
@@ -225,7 +225,7 @@ export default function TicketList() {
       })
       return
     }
-    
+
     const customer = customers.find(c => c.value === customerId)
     if (customer) {
       // 自动填充客户信息
@@ -237,7 +237,8 @@ export default function TicketList() {
           ? customer.productLines[0]
           : customer.productLines
       }
-      if (customer.platformVersion) updates.platformVersion = customer.platformVersion
+      const platformVersion = customer.platformVersion || customer.currentVersion
+      if (platformVersion) updates.platformVersion = platformVersion
       if (customer.deployRegion) updates.deployRegion = customer.deployRegion
 
       form.setFieldsValue(updates)
@@ -258,24 +259,30 @@ export default function TicketList() {
                        String(now.getSeconds()).padStart(2, '0')
       const randomCode = Math.random().toString(36).substr(2, 4).toUpperCase()
       const ticketId = `TK-${timestamp}-${randomCode}`;
-      
+
       // 获取选中的工程师信息
       const selectedEngineer = values.assigneeId ? engineers.find(e => e.id === values.assigneeId) : null;
-      
+
       // 只有管理员可以直接分配给其他工程师
       // 工程师只能分配给自己
       let assigneeId = values.assigneeId || null;
       let assigneeName = selectedEngineer ? selectedEngineer.name : null;
-      
+
       if (!isAdmin && assigneeId && assigneeId !== user.id) {
         message.warning('您只能将工单分配给自己');
         assigneeId = null;
         assigneeName = null;
       }
-      
+
       // 获取客户信息
       const customer = customers.find(c => c.value === values.customerId);
-      
+
+      // 检查是否选择了客户
+      if (!values.customerId) {
+        message.error('请选择客户');
+        return;
+      }
+
       const res = await fetch('/api/tickets', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -283,8 +290,8 @@ export default function TicketList() {
           id: ticketId,
           title: values.title,
           description: values.description,
-          customerId: values.customerId || `cust_manual_${Date.now()}`,
-          customerName: customer ? customer.label : (values.customerName || '未知客户'),
+          customerId: values.customerId,
+          customerName: customer ? customer.label : '未知客户',
           channel: values.channel || 'web',
           priority: values.priority || 'P2',
           status: 'pending',
@@ -413,7 +420,7 @@ export default function TicketList() {
               搜索
             </Button>
           </Space>
-          
+
           {/* 第二行：筛选条件 */}
           <Space>
             <Select
@@ -507,8 +514,8 @@ export default function TicketList() {
                 }
               }
             }}>
-              <TextArea 
-                rows={4} 
+              <TextArea
+                rows={4}
                 placeholder="请输入问题描述，支持直接粘贴图片..."
                 value={descriptionContent}
                 onChange={(e) => {
@@ -518,22 +525,22 @@ export default function TicketList() {
               />
             </div>
           </Form.Item>
-          
+
           {/* 图片预览 */}
           {descriptionImages.length > 0 && (
             <Form.Item label="已添加图片">
               <Space wrap>
                 {descriptionImages.map((url, idx) => (
                   <div key={idx} style={{ position: 'relative' }}>
-                    <Image 
-                      src={url} 
-                      alt={`upload-${idx}`} 
+                    <Image
+                      src={url}
+                      alt={`upload-${idx}`}
                       style={{ width: 80, height: 80, objectFit: 'cover', borderRadius: 4 }}
                       preview={{ mask: '查看' }}
                     />
-                    <Button 
-                      size="small" 
-                      danger 
+                    <Button
+                      size="small"
+                      danger
                       style={{ position: 'absolute', top: -8, right: -8, padding: '0 4px', minWidth: 'auto' }}
                       onClick={() => {
                         setDescriptionImages(descriptionImages.filter((_, i) => i !== idx))
@@ -551,7 +558,7 @@ export default function TicketList() {
               </Space>
             </Form.Item>
           )}
-          
+
           {/* 上传图片按钮 */}
           <Form.Item>
             <input
@@ -565,8 +572,8 @@ export default function TicketList() {
                 }
               }}
             />
-            <Button 
-              icon={<PictureOutlined />} 
+            <Button
+              icon={<PictureOutlined />}
               onClick={() => document.getElementById('desc-image-upload').click()}
             >
               上传图片
@@ -589,14 +596,32 @@ export default function TicketList() {
               optionFilterProp="label"
               optionLabelProp="label"
             >
-              {customers.map(item => (
-                <Option key={item.value} value={item.value} label={item.label}>
-                  {item.label}
-                </Option>
-              ))}
+              {customers.map(item => {
+                // 构建额外信息字符串
+                const extraInfo = [
+                  item.productLines,
+                  item.currentVersion,
+                  item.deployRegion,
+                  item.stage,
+                  item.siteDescription
+                ].filter(Boolean).join(' | ')
+
+                return (
+                  <Option key={item.value} value={item.value} label={item.label}>
+                    <div style={{ display: 'flex', flexDirection: 'column' }}>
+                      <span>{item.label}</span>
+                      {extraInfo && (
+                        <span style={{ fontSize: '12px', color: '#999' }}>
+                          {extraInfo}
+                        </span>
+                      )}
+                    </div>
+                  </Option>
+                )
+              })}
             </Select>
-            <Button 
-              icon={<ReloadOutlined />} 
+            <Button
+              icon={<ReloadOutlined />}
               onClick={fetchCustomers}
               loading={customersLoading}
               size="small"
@@ -607,7 +632,7 @@ export default function TicketList() {
               数据来自飞书文档
             </span>
           </Form.Item>
-          
+
           {/* 只有管理员可以分配给任意工程师，工程师只能分配给自己 */}
           {isAdmin ? (
             <Form.Item
@@ -631,7 +656,7 @@ export default function TicketList() {
               </Select>
             </Form.Item>
           )}
-          
+
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
             <Form.Item
               name="stage"
@@ -643,7 +668,7 @@ export default function TicketList() {
                 ))}
               </Select>
             </Form.Item>
-            
+
             <Form.Item
               name="productLine"
               label="产品线"
@@ -654,7 +679,7 @@ export default function TicketList() {
                 ))}
               </Select>
             </Form.Item>
-            
+
             <Form.Item
               name="platformVersion"
               label="平台版本"
@@ -665,7 +690,7 @@ export default function TicketList() {
                 ))}
               </Select>
             </Form.Item>
-            
+
             <Form.Item
               name="deployRegion"
               label="部署区域"
@@ -677,7 +702,7 @@ export default function TicketList() {
               </Select>
             </Form.Item>
           </div>
-          
+
           <Form.Item
             name="eventType"
             label="事件类型"
@@ -688,7 +713,7 @@ export default function TicketList() {
               ))}
             </Select>
           </Form.Item>
-          
+
           <Form.Item
             name="channel"
             label="来源渠道"

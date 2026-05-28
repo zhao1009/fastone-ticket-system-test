@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { Card, Table, Button, Tag, Space, Modal, Form, Input, Select, Tabs, Popconfirm, message, Typography, Statistic, Row, Col, InputNumber, Checkbox } from 'antd'
-import { PlusCircleOutlined, EditOutlined, DeleteOutlined, KeyOutlined, SyncOutlined, SettingOutlined } from '@ant-design/icons'
+import { PlusCircleOutlined, EditOutlined, DeleteOutlined, KeyOutlined, SyncOutlined, SettingOutlined, SearchOutlined } from '@ant-design/icons'
 
 const { Option } = Select
 const { TabPane } = Tabs
@@ -61,6 +61,7 @@ export default function Admin() {
 
   // 客户管理状态
   const [customers, setCustomers] = useState([])
+  const [filteredCustomers, setFilteredCustomers] = useState([])
   const [customerLoading, setCustomerLoading] = useState(false)
   const [customerModalVisible, setCustomerModalVisible] = useState(false)
   const [customerForm] = Form.useForm()
@@ -72,6 +73,7 @@ export default function Admin() {
     const saved = localStorage.getItem('customerColumnSettings')
     return saved ? JSON.parse(saved) : ['name', 'deployId', 'productLines', 'envStatus', 'licenseStatus', 'sales']
   })
+  const [customerSearchKeyword, setCustomerSearchKeyword] = useState('')
 
   // 可选字段配置
   const availableColumns = [
@@ -309,11 +311,55 @@ export default function Admin() {
       const res = await fetch('/api/customers')
       const data = await res.json()
       setCustomers(data)
+      setFilteredCustomers(data)
     } catch (error) {
       message.error('加载客户列表失败')
     } finally {
       setCustomerLoading(false)
     }
+  }
+
+  // 客户搜索功能 - 支持前端过滤
+  const handleCustomerSearch = (keyword) => {
+    setCustomerSearchKeyword(keyword)
+    if (!keyword.trim()) {
+      setFilteredCustomers(customers)
+      return
+    }
+
+    const lowerKeyword = keyword.toLowerCase().trim()
+    const keywords = lowerKeyword.split(/\s+/)
+
+    const filtered = customers.filter(customer => {
+      // 搜索多个字段
+      const searchFields = [
+        customer.name,
+        customer.deployId,
+        customer.productLines,
+        customer.cloudVendor,
+        customer.deployRegion,
+        customer.currentVersion,
+        customer.priceVersion,
+        customer.sales,
+        customer.sc,
+        customer.support,
+        customer.techSupport,
+        customer.siteDescription,
+        customer.remark,
+        customer.envStatus,
+        customer.envType,
+        customer.licenseStatus,
+        customer.stage,
+        customer.slaLevel,
+        customer.industry
+      ].filter(Boolean).map(String).map(s => s.toLowerCase())
+
+      // 支持多关键词搜索（空格分隔）
+      return keywords.every(kw =>
+        searchFields.some(field => field.includes(kw))
+      )
+    })
+    setFilteredCustomers(filtered)
   }
 
   const fetchCustomerStats = async () => {
@@ -333,8 +379,12 @@ export default function Admin() {
       const data = await res.json()
       if (res.ok) {
         message.success(`同步成功！共 ${data.count} 个客户`)
-        fetchCustomers()
+        await fetchCustomers()
         fetchCustomerStats()
+        // 如果有搜索关键词，重新过滤
+        if (customerSearchKeyword) {
+          handleCustomerSearch(customerSearchKeyword)
+        }
       } else {
         message.error('同步失败：' + data.error)
       }
@@ -360,8 +410,12 @@ export default function Admin() {
         message.success('添加成功')
         setCustomerModalVisible(false)
         customerForm.resetFields()
-        fetchCustomers()
+        await fetchCustomers()
         fetchCustomerStats()
+        // 如果有搜索关键词，重新过滤
+        if (customerSearchKeyword) {
+          handleCustomerSearch(customerSearchKeyword)
+        }
       } else {
         message.error('添加失败')
       }
@@ -388,7 +442,11 @@ export default function Admin() {
         setCustomerModalVisible(false)
         setEditingCustomer(null)
         customerForm.resetFields()
-        fetchCustomers()
+        await fetchCustomers()
+        // 如果有搜索关键词，重新过滤
+        if (customerSearchKeyword) {
+          handleCustomerSearch(customerSearchKeyword)
+        }
       } else {
         message.error('更新失败')
       }
@@ -402,8 +460,12 @@ export default function Admin() {
       const res = await fetch(`/api/customers/${id}`, { method: 'DELETE' })
       if (res.ok) {
         message.success('删除成功')
-        fetchCustomers()
+        await fetchCustomers()
         fetchCustomerStats()
+        // 如果有搜索关键词，重新过滤
+        if (customerSearchKeyword) {
+          handleCustomerSearch(customerSearchKeyword)
+        }
       } else {
         message.error('删除失败')
       }
@@ -926,11 +988,29 @@ export default function Admin() {
               </Space>
             }
           >
+            {/* 搜索框 */}
+            <div style={{ marginBottom: 16 }}>
+              <Input.Search
+                placeholder="搜索客户名称、部署ID、产品线、云厂商、区域、版本、销售、SC、Support、技术支持、站点描述、备注等"
+                allowClear
+                enterButton={<><SearchOutlined /> 搜索</>}
+                size="middle"
+                value={customerSearchKeyword}
+                onChange={(e) => handleCustomerSearch(e.target.value)}
+                onSearch={handleCustomerSearch}
+                style={{ width: 600 }}
+              />
+              {customerSearchKeyword && (
+                <Text type="secondary" style={{ marginLeft: 16 }}>
+                  找到 {filteredCustomers.length} 个结果
+                </Text>
+              )}
+            </div>
             <Table
               columns={customerColumns.filter(col =>
                 !col.dataIndex || selectedColumns.includes(col.dataIndex) || col.key === 'action'
               )}
-              dataSource={customers}
+              dataSource={filteredCustomers}
               loading={customerLoading}
               rowKey="id"
               pagination={{ pageSize: 10, showSizeChanger: true }}

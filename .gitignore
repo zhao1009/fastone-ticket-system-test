@@ -6,6 +6,7 @@ frontend/package-lock.json
 
 # Environment variables
 backend/.env
+backend/.env.backup
 frontend/.env
 
 # Logs
@@ -16,6 +17,8 @@ frontend/frontend.log
 # Database
 backend/database.sqlite
 backend/*.sqlite
+backend/*.sqlite.backup*
+backend/*.sqlite.bak
 *.db
 
 # Build outputs
@@ -37,3 +40,6 @@ Thumbs.db
 
 # Test files
 test-flow.sh
+
+# Local nested project copies
+ticket-system/

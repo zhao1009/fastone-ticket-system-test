@@ -11,7 +11,7 @@ router.get('/', async (req, res) => {
       order: [['createdAt', 'ASC']],
       raw: true
     });
-    
+
     // 优化：使用聚合查询获取所有工程师的工单数
     const ticketCounts = await Ticket.findAll({
       attributes: [
@@ -24,19 +24,19 @@ router.get('/', async (req, res) => {
       group: ['assigneeId'],
       raw: true
     });
-    
+
     // 构建工单数映射
     const countMap = ticketCounts.reduce((acc, item) => {
       acc[item.assigneeId] = parseInt(item.count);
       return acc;
     }, {});
-    
+
     // 合并数据
     const result = engineers.map(e => ({
       ...e,
       currentTickets: countMap[e.id] || 0
     }));
-    
+
     res.json(result);
   } catch (error) {
     console.error('Get engineers error:', error);
@@ -48,11 +48,11 @@ router.get('/', async (req, res) => {
 router.get('/:id', async (req, res) => {
   try {
     const engineer = await Engineer.findByPk(req.params.id);
-    
+
     if (!engineer) {
       return res.status(404).json({ error: 'Engineer not found' });
     }
-    
+
     // 获取该工程师的工单
     const tickets = await Ticket.findAll({
       where: {
@@ -60,10 +60,10 @@ router.get('/:id', async (req, res) => {
         status: { [Op.in]: ['assigned', 'processing', 'waiting_customer'] }
       }
     });
-    
+
     const result = engineer.toJSON();
     result.tickets = tickets;
-    
+
     res.json(result);
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -74,7 +74,7 @@ router.get('/:id', async (req, res) => {
 router.post('/', async (req, res) => {
   try {
     const { id, name, email, password, role, expertise, regions, status } = req.body;
-    
+
     const engineer = await Engineer.create({
       id: id || `eng_${Date.now()}`,
       name,
@@ -85,7 +85,7 @@ router.post('/', async (req, res) => {
       regions: regions || [],
       status: status || 'active'
     });
-    
+
     res.status(201).json(engineer);
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -96,12 +96,12 @@ router.post('/', async (req, res) => {
 router.put('/:id', async (req, res) => {
   try {
     const { name, role, expertise, regions, status } = req.body;
-    
+
     const engineer = await Engineer.findByPk(req.params.id);
     if (!engineer) {
       return res.status(404).json({ error: 'Engineer not found' });
     }
-    
+
     await engineer.update({
       name,
       role,
@@ -109,7 +109,7 @@ router.put('/:id', async (req, res) => {
       regions: regions || [],
       status
     });
-    
+
     res.json(engineer);
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -119,14 +119,28 @@ router.put('/:id', async (req, res) => {
 // 删除工程师
 router.delete('/:id', async (req, res) => {
   try {
+    const { sequelize } = require('../models');
+
     const engineer = await Engineer.findByPk(req.params.id);
     if (!engineer) {
       return res.status(404).json({ error: 'Engineer not found' });
     }
-    
-    await engineer.destroy();
-    res.json({ success: true });
+
+    // 使用原生 SQL 更新工单，绕过 Sequelize 的外键检查
+    await sequelize.query(
+      'UPDATE tickets SET assignee_id = NULL, assignee_name = NULL WHERE assignee_id = ?',
+      { replacements: [req.params.id] }
+    );
+
+    // 使用原生 SQL 删除工程师，绕过外键约束
+    await sequelize.query(
+      'DELETE FROM engineers WHERE id = ?',
+      { replacements: [req.params.id] }
+    );
+
+    res.json({ success: true, message: '删除成功' });
   } catch (error) {
+    console.error('Delete engineer error:', error);
     res.status(500).json({ error: error.message });
   }
 });
@@ -135,12 +149,12 @@ router.delete('/:id', async (req, res) => {
 router.put('/:id/password', async (req, res) => {
   try {
     const { password } = req.body;
-    
+
     const engineer = await Engineer.findByPk(req.params.id);
     if (!engineer) {
       return res.status(404).json({ error: 'Engineer not found' });
     }
-    
+
     await engineer.update({ password });
     res.json({ success: true });
   } catch (error) {
@@ -153,11 +167,11 @@ router.put('/:id/status', async (req, res) => {
   try {
     const { status } = req.body;
     const engineer = await Engineer.findByPk(req.params.id);
-    
+
     if (!engineer) {
       return res.status(404).json({ error: 'Engineer not found' });
     }
-    
+
     await engineer.update({ status });
     res.json(engineer);
   } catch (error) {

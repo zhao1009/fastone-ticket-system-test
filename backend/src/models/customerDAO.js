@@ -51,8 +51,8 @@ const Customer = sequelize.models.Customer || sequelize.define('Customer', {
 }, {
   tableName: 'customers',
   timestamps: true,
-  createdAt: 'created_at',
-  updatedAt: 'updated_at'
+  createdAt: 'createdAt',
+  updatedAt: 'updatedAt'
 });
 
 class CustomerDAO {
@@ -64,7 +64,7 @@ class CustomerDAO {
       const customers = await Customer.findAll({
         where: options.where || {},
         attributes: options.attributes || undefined,
-        order: [['created_at', 'DESC']]
+        order: [['createdAt', 'DESC']]
       });
       return customers.map(c => c.toJSON());
     } catch (error) {
@@ -216,7 +216,7 @@ class CustomerDAO {
             OR id LIKE :keyword
             OR deploy_id LIKE :keyword
             OR sales LIKE :keyword
-         ORDER BY created_at DESC`,
+         ORDER BY createdAt DESC`,
         {
           replacements: { keyword: `%${keyword}%` },
           type: QueryTypes.SELECT
@@ -236,7 +236,7 @@ class CustomerDAO {
     try {
       const customers = await Customer.findAll({
         where: { status: 'active' },
-        attributes: ['id', 'name', 'stage', 'productLines', 'currentVersion', 'deployRegion'],
+        attributes: ['id', 'name', 'stage', 'productLines', 'currentVersion', 'deployRegion', 'siteDescription'],
         order: [['name', 'ASC']]
       });
       return customers.map(c => ({
@@ -244,8 +244,10 @@ class CustomerDAO {
         label: c.name,
         stage: c.stage,
         productLines: c.productLines,
+        currentVersion: c.currentVersion,
         platformVersion: c.currentVersion,
-        deployRegion: c.deployRegion
+        deployRegion: c.deployRegion,
+        siteDescription: c.siteDescription
       }));
     } catch (error) {
       console.error('[CustomerDAO] getOptions error:', error.message);

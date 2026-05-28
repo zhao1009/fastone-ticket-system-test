@@ -19,7 +19,7 @@ export default function Dashboard() {
   const [loading, setLoading] = useState(true)
   const [exportDateRange, setExportDateRange] = useState(null)
   const [exportLoading, setExportLoading] = useState(false)
-  
+
   // 导出筛选条件
   const [exportFilters, setExportFilters] = useState({
     customer: '',
@@ -63,7 +63,7 @@ export default function Dashboard() {
         params.append('userId', user.id)
         params.append('userRole', user.role)
       }
-      
+
       const res = await fetch(`/api/stats/summary?${params}`)
       if (!res.ok) {
         throw new Error(`HTTP error! status: ${res.status}`)
@@ -83,26 +83,26 @@ export default function Dashboard() {
       message.warning('请选择导出时间范围')
       return
     }
-    
+
     setExportLoading(true)
     try {
       const startDate = exportDateRange[0].format('YYYY-MM-DD')
       const endDate = exportDateRange[1].format('YYYY-MM-DD')
-      
+
       const params = new URLSearchParams({
         startDate,
         endDate,
         format
       })
-      
+
       // 添加筛选条件
       if (exportFilters.customer) params.append('customer', exportFilters.customer)
       if (exportFilters.assignee) params.append('assignee', exportFilters.assignee)
       if (exportFilters.priority) params.append('priority', exportFilters.priority)
       if (exportFilters.status) params.append('status', exportFilters.status)
-      
+
       const res = await fetch(`/api/stats/export?${params}`)
-      
+
       if (res.ok) {
         const blob = await res.blob()
         const url = window.URL.createObjectURL(blob)
@@ -215,7 +215,7 @@ export default function Dashboard() {
                 导出 CSV
               </Button>
             </Space>
-            
+
             {/* 第二行：筛选条件 */}
             <Space wrap>
               <span>筛选条件：</span>
@@ -314,20 +314,62 @@ export default function Dashboard() {
         <Col span={12}>
           <Card title="工程师负载">
             {engineerWorkload.map(engineer => (
-              <div key={engineer.id} style={{ marginBottom: 16 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
-                  <span>{engineer.name}</span>
+              <div key={engineer.id} style={{ marginBottom: 20 }}>
+                {/* 第一行：工程师名称和在线状态 */}
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                  <span style={{ fontSize: 14, fontWeight: 500 }}>{engineer.name}</span>
                   <Tag color={engineer.status === 'active' ? 'green' : 'default'}>
                     {engineer.status === 'active' ? '在线' : '离线'}
                   </Tag>
                 </div>
-                <div style={{ fontSize: 12, color: '#999' }}>
-                  当前工单：{engineer.tickets} 个
+
+                {/* 第二行：工单统计标签 */}
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8, fontSize: 13 }}>
+                  <span style={{
+                    backgroundColor: '#e6f7ff',
+                    color: '#1890ff',
+                    padding: '2px 8px',
+                    borderRadius: 4,
+                    border: '1px solid #91d5ff'
+                  }}>
+                    已分配
+                  </span>
+                  <span style={{ color: '#666' }}>{engineer.assigned || 0} 个</span>
+
+                  <span style={{
+                    backgroundColor: '#fff7e6',
+                    color: '#fa8c16',
+                    padding: '2px 8px',
+                    borderRadius: 4,
+                    border: '1px solid #ffd591'
+                  }}>
+                    处理中
+                  </span>
+                  <span style={{ color: '#666' }}>{engineer.processing || 0} 个</span>
+
+                  <span style={{ color: '#999' }}>总计: {engineer.total || 0} 个</span>
                 </div>
-                <Progress
-                  percent={(engineer.tickets / 10) * 100}
-                  strokeColor={engineer.tickets > 8 ? '#ff4d4f' : '#52c41a'}
-                />
+
+                {/* 第三行：进度条和百分比 */}
+                <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                  <Progress
+                    percent={engineer.percent}
+                    showInfo={false}
+                    strokeColor={engineer.percent >= 100 ? '#ff4d4f' : engineer.percent >= 80 ? '#faad14' : '#52c41a'}
+                    trailColor="#f0f0f0"
+                    style={{ flex: 1 }}
+                  />
+                  <span style={{
+                    fontSize: 14,
+                    fontWeight: 500,
+                    color: engineer.percent >= 100 ? '#ff4d4f' : '#666'
+                  }}>
+                    {engineer.percent}%
+                  </span>
+                  {engineer.percent >= 100 && (
+                    <span style={{ color: '#52c41a', fontSize: 16 }}>✓</span>
+                  )}
+                </div>
               </div>
             ))}
           </Card>
@@ -336,8 +378,8 @@ export default function Dashboard() {
 
       {/* 超过两周未关闭工单 */}
       {stats.overdueTickets && stats.overdueTickets.length > 0 && (
-        <Card 
-          title="超过两周未关闭工单" 
+        <Card
+          title="超过两周未关闭工单"
           style={{ marginBottom: 24 }}
           extra={<Tag color="red">共 {overview.overdueTwoWeeks || 0} 个</Tag>}
         >

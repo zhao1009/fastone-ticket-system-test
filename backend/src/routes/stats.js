@@ -13,19 +13,19 @@ router.get('/summary', async (req, res) => {
     const { userId, userRole } = req.query;
     const now = new Date();
     const today = dayjs(now).startOf('day').toDate();
-    
+
     // 构建查询条件
     const where = {};
-    
+
     // 如果是工程师（非管理员），只能看到自己的工单统计
     if (userId && userRole !== 'admin' && userRole !== 'super_admin') {
       where.assigneeId = userId;
     }
-    
+
     // 优化：使用单次查询获取所有统计数据
     // 注意：使用下划线字段名（数据库实际字段名）
     const [statsResult] = await sequelize.query(`
-      SELECT 
+      SELECT
         COUNT(*) as total,
         SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) as pending,
         SUM(CASE WHEN status = 'processing' THEN 1 ELSE 0 END) as processing,
@@ -34,13 +34,13 @@ router.get('/summary', async (req, res) => {
       WHERE 1=1
       ${where.assigneeId ? 'AND assignee_id = :assigneeId' : ''}
     `, {
-      replacements: { 
+      replacements: {
         today: today.toISOString(),
-        assigneeId: where.assigneeId 
+        assigneeId: where.assigneeId
       },
       type: sequelize.QueryTypes.SELECT
     });
-    
+
     // 按优先级统计 - 单次查询
     const byPriority = await Ticket.findAll({
       where,
@@ -51,7 +51,7 @@ router.get('/summary', async (req, res) => {
       group: ['priority'],
       raw: true
     });
-    
+
     // 按状态统计 - 单次查询
     const byStatus = await Ticket.findAll({
       where,
@@ -62,56 +62,85 @@ router.get('/summary', async (req, res) => {
       group: ['status'],
       raw: true
     });
-    
+
     // 优化：工程师负载 - 使用聚合查询替代 N+1
+    // 分别统计已分配和处理中的工单数
     const engineerWorkloadRaw = await Ticket.findAll({
       attributes: [
         'assigneeId',
+        'status',
         [Sequelize.fn('COUNT', Sequelize.col('id')), 'ticketCount']
       ],
       where: {
         status: { [Op.in]: ['assigned', 'processing', 'waiting_customer'] }
       },
-      group: ['assigneeId'],
+      group: ['assigneeId', 'status'],
       raw: true
     });
-    
-    // 构建工程师负载映射
-    const workloadMap = engineerWorkloadRaw.reduce((acc, item) => {
-      acc[item.assigneeId] = parseInt(item.ticketCount);
-      return acc;
-    }, {});
-    
-    // 获取所有工程师信息
+
+    // 构建工程师负载映射 - 按状态分组
+    const workloadMap = {};
+    engineerWorkloadRaw.forEach(item => {
+      if (!workloadMap[item.assigneeId]) {
+        workloadMap[item.assigneeId] = {
+          assigned: 0,
+          processing: 0,
+          waiting: 0,
+          total: 0
+        };
+      }
+      const count = parseInt(item.ticketCount);
+      if (item.status === 'assigned') {
+        workloadMap[item.assigneeId].assigned = count;
+      } else if (item.status === 'processing') {
+        workloadMap[item.assigneeId].processing = count;
+      } else if (item.status === 'waiting_customer') {
+        workloadMap[item.assigneeId].waiting = count;
+      }
+      workloadMap[item.assigneeId].total += count;
+    });
+
+    // 获取所有工程师信息（包括最大工单数配置）
     const engineers = await Engineer.findAll({
-      attributes: ['id', 'name', 'status'],
+      attributes: ['id', 'name', 'status', 'max_tickets'],
       raw: true
     });
-    
-    const engineerWorkload = engineers.map(e => ({
-      id: e.id,
-      name: e.name,
-      status: e.status,
-      tickets: workloadMap[e.id] || 0
-    }));
-    
+
+    const engineerWorkload = engineers.map(e => {
+      const workload = workloadMap[e.id] || { assigned: 0, processing: 0, waiting: 0, total: 0 };
+      const maxTickets = e.max_tickets || 10;
+      const percent = Math.round((workload.total / maxTickets) * 100);
+
+      return {
+        id: e.id,
+        name: e.name,
+        status: e.status,
+        assigned: workload.assigned,
+        processing: workload.processing,
+        waiting: workload.waiting,
+        total: workload.total,
+        maxTickets: maxTickets,
+        percent: percent
+      };
+    }).sort((a, b) => b.total - a.total); // 按工单数降序排列
+
     // 超过两周未关闭的工单统计
     const twoWeeksAgo = dayjs().subtract(14, 'day').toDate();
     const [overdueResult] = await sequelize.query(`
-      SELECT 
+      SELECT
         COUNT(*) as count,
         SUM(CASE WHEN status IN ('pending', 'assigned', 'processing', 'waiting_customer') THEN 1 ELSE 0 END) as openCount
       FROM tickets
       WHERE createdAt < :twoWeeksAgo
       ${where.assigneeId ? 'AND assignee_id = :assigneeId' : ''}
     `, {
-      replacements: { 
+      replacements: {
         twoWeeksAgo: twoWeeksAgo.toISOString(),
-        assigneeId: where.assigneeId 
+        assigneeId: where.assigneeId
       },
       type: sequelize.QueryTypes.SELECT
     });
-    
+
     // 获取超过两周未关闭的工单详情（前10条）
     const overdueTickets = await Ticket.findAll({
       where: {
@@ -124,7 +153,7 @@ router.get('/summary', async (req, res) => {
       limit: 10,
       raw: true
     });
-    
+
     res.json({
       overview: {
         total: parseInt(statsResult.total),
@@ -160,11 +189,11 @@ router.get('/trend', async (req, res) => {
     const days = 7;
     const startDate = dayjs().subtract(days - 1, 'day').startOf('day').toDate();
     const endDate = dayjs().endOf('day').toDate();
-    
+
     // 优化：单次查询获取所有数据，在内存中分组
     // 注意：使用下划线字段名（数据库实际字段名）
     const [createdData] = await sequelize.query(`
-      SELECT 
+      SELECT
         DATE(createdAt) as date,
         COUNT(*) as count
       FROM tickets
@@ -174,9 +203,9 @@ router.get('/trend', async (req, res) => {
       replacements: { startDate, endDate },
       type: sequelize.QueryTypes.SELECT
     });
-    
+
     const [resolvedData] = await sequelize.query(`
-      SELECT 
+      SELECT
         DATE(resolved_at) as date,
         COUNT(*) as count
       FROM tickets
@@ -186,40 +215,40 @@ router.get('/trend', async (req, res) => {
       replacements: { startDate, endDate },
       type: sequelize.QueryTypes.SELECT
     });
-    
+
     // 构建日期映射
     const createdMap = {};
     const resolvedMap = {};
-    
+
     // 处理查询结果
     const createdArray = Array.isArray(createdData) ? createdData : [createdData].filter(Boolean);
     const resolvedArray = Array.isArray(resolvedData) ? resolvedData : [resolvedData].filter(Boolean);
-    
+
     createdArray.forEach(item => {
       if (item && item.date) {
         createdMap[item.date] = parseInt(item.count);
       }
     });
-    
+
     resolvedArray.forEach(item => {
       if (item && item.date) {
         resolvedMap[item.date] = parseInt(item.count);
       }
     });
-    
+
     // 构建趋势数据
     const trend = [];
     for (let i = days - 1; i >= 0; i--) {
       const date = dayjs().subtract(i, 'day');
       const dateStr = date.format('YYYY-MM-DD');
-      
+
       trend.push({
         date: dateStr,
         created: createdMap[dateStr] || 0,
         resolved: resolvedMap[dateStr] || 0
       });
     }
-    
+
     res.json(trend);
   } catch (error) {
     console.error('Trend error:', error);
@@ -231,7 +260,7 @@ router.get('/trend', async (req, res) => {
 router.get('/export', async (req, res) => {
   try {
     const { startDate, endDate, format = 'xlsx', userId, customer, assignee, priority, status, stage } = req.query;
-    
+
     // 构建时间范围查询条件
     const where = {};
     if (startDate || endDate) {
@@ -243,14 +272,14 @@ router.get('/export', async (req, res) => {
         where.createdAt[Op.lte] = new Date(endDate + 'T23:59:59');
       }
     }
-    
+
     // 添加筛选条件
     if (customer) where.customerId = customer;
     if (assignee) where.assigneeId = assignee;
     if (priority) where.priority = priority;
     if (status) where.status = status;
     if (stage) where.stage = stage;
-    
+
     // 如果指定了用户ID，需要特殊处理
     let userTicketIds = [];
     if (userId) {
@@ -262,49 +291,49 @@ router.get('/export', async (req, res) => {
         raw: true
       });
       userTicketIds = userMessages.map(m => m.ticketId);
-      
+
       where[Op.or] = [
         { assigneeId: userId },
         { id: { [Op.in]: userTicketIds } }
       ];
     }
-    
+
     if (format === 'csv') {
       // CSV 格式 - 流式处理
       res.setHeader('Content-Type', 'text/csv; charset=utf-8');
       res.setHeader('Content-Disposition', `attachment; filename=tickets_${dayjs().format('YYYYMMDD_HHmmss')}.csv`);
-      
+
       // 写入 BOM
       res.write('\ufeff');
-      
+
       // 写入表头
-      const headers = ['工单编号', '标题', '客户名称', '问题描述', '优先级', '状态', '负责人', 
+      const headers = ['工单编号', '标题', '客户名称', '问题描述', '优先级', '状态', '负责人',
                        '渠道', '产品线', '部署区域', '创建时间', '更新时间', '解决时间', '解决方案', '附件图片'];
       res.write(headers.join(',') + '\n');
-      
+
       // 分页处理
       const PAGE_SIZE = 100;
       let offset = 0;
       let hasMore = true;
-      
+
       while (hasMore) {
         const tickets = await Ticket.findAll({
           where,
-          attributes: ['id', 'title', 'customerName', 'description', 'priority', 'status', 
-                       'assigneeName', 'channel', 'productLine', 'deployRegion', 
+          attributes: ['id', 'title', 'customerName', 'description', 'priority', 'status',
+                       'assigneeName', 'channel', 'productLine', 'deployRegion',
                        'createdAt', 'updatedAt', 'resolvedAt'],
           limit: PAGE_SIZE,
           offset: offset,
           order: [['createdAt', 'DESC']],
           raw: true
         });
-        
+
         if (tickets.length === 0) break;
-        
+
         // 批量获取消息
         const ticketIds = tickets.map(t => t.id);
         const messages = await Message.findAll({
-          where: { 
+          where: {
             ticketId: { [Op.in]: ticketIds },
             senderType: { [Op.ne]: 'system' },
             visibility: 'public'
@@ -313,7 +342,7 @@ router.get('/export', async (req, res) => {
           order: [['createdAt', 'DESC']],
           raw: true
         });
-        
+
         // 按工单分组消息
         const messageMap = {};
         messages.forEach(m => {
@@ -322,12 +351,12 @@ router.get('/export', async (req, res) => {
           }
           messageMap[m.ticketId].push(m);
         });
-        
+
         // 处理并写入数据
         for (const ticket of tickets) {
           const ticketMessages = messageMap[ticket.id] || [];
           const lastReply = ticketMessages[0];
-          
+
           // 提取解决方案
           let solution = lastReply?.content || '';
           const imageUrls = [];
@@ -337,10 +366,10 @@ router.get('/export', async (req, res) => {
             imageUrls.push(match[1]);
           }
           solution = solution.replace(/!\[.*?\]\(.*?\)/g, '[图片]').trim();
-          
+
           // 处理问题描述
           const description = (ticket.description || '').replace(/!\[.*?\]\(.*?\)/g, '[图片]').trim();
-          
+
           const row = [
             ticket.id,
             escapeCsv(ticket.title),
@@ -358,20 +387,20 @@ router.get('/export', async (req, res) => {
             escapeCsv(solution),
             escapeCsv(imageUrls.join(', '))
           ];
-          
+
           res.write(row.join(',') + '\n');
         }
-        
+
         hasMore = tickets.length === PAGE_SIZE;
         offset += PAGE_SIZE;
       }
-      
+
       res.end();
     } else {
       // Excel 格式 - 使用流式处理
       const workbook = new ExcelJS.Workbook();
       const worksheet = workbook.addWorksheet('工单数据');
-      
+
       // 设置列宽
       worksheet.columns = [
         { header: '工单编号', key: 'id', width: 25 },
@@ -390,7 +419,7 @@ router.get('/export', async (req, res) => {
         { header: '解决方案', key: 'solution', width: 50 },
         { header: '附件图片', key: 'images', width: 30 }
       ];
-      
+
       // 设置表头样式
       worksheet.getRow(1).font = { bold: true };
       worksheet.getRow(1).fill = {
@@ -398,31 +427,31 @@ router.get('/export', async (req, res) => {
         pattern: 'solid',
         fgColor: { argb: 'FFE0E0E0' }
       };
-      
+
       // 分页处理
       const PAGE_SIZE = 50; // Excel 每页更小，避免内存问题
       let offset = 0;
       let hasMore = true;
       let rowNum = 2;
-      
+
       while (hasMore) {
         const tickets = await Ticket.findAll({
           where,
-          attributes: ['id', 'title', 'customerName', 'description', 'priority', 'status', 
-                       'assigneeName', 'channel', 'productLine', 'deployRegion', 
+          attributes: ['id', 'title', 'customerName', 'description', 'priority', 'status',
+                       'assigneeName', 'channel', 'productLine', 'deployRegion',
                        'createdAt', 'updatedAt', 'resolvedAt'],
           limit: PAGE_SIZE,
           offset: offset,
           order: [['createdAt', 'DESC']],
           raw: true
         });
-        
+
         if (tickets.length === 0) break;
-        
+
         // 批量获取消息
         const ticketIds = tickets.map(t => t.id);
         const messages = await Message.findAll({
-          where: { 
+          where: {
             ticketId: { [Op.in]: ticketIds },
             senderType: { [Op.ne]: 'system' },
             visibility: 'public'
@@ -431,7 +460,7 @@ router.get('/export', async (req, res) => {
           order: [['createdAt', 'DESC']],
           raw: true
         });
-        
+
         // 按工单分组消息
         const messageMap = {};
         messages.forEach(m => {
@@ -440,12 +469,12 @@ router.get('/export', async (req, res) => {
           }
           messageMap[m.ticketId].push(m);
         });
-        
+
         // 添加数据行
         for (const ticket of tickets) {
           const ticketMessages = messageMap[ticket.id] || [];
           const lastReply = ticketMessages[0];
-          
+
           let solution = lastReply?.content || '';
           const imageUrls = [];
           const imgRegex = /!\[.*?\]\((.*?)\)/g;
@@ -455,7 +484,7 @@ router.get('/export', async (req, res) => {
           }
           const solutionText = solution.replace(/!\[.*?\]\(.*?\)/g, '').trim();
           const descriptionText = (ticket.description || '').replace(/!\[.*?\]\(.*?\)/g, '[图片]').trim();
-          
+
           worksheet.addRow({
             id: ticket.id,
             title: ticket.title,
@@ -473,17 +502,17 @@ router.get('/export', async (req, res) => {
             solution: solutionText,
             images: imageUrls.join(', ')
           });
-          
+
           rowNum++;
         }
-        
+
         hasMore = tickets.length === PAGE_SIZE;
         offset += PAGE_SIZE;
       }
-      
+
       // 生成 buffer
       const buffer = await workbook.xlsx.writeBuffer();
-      
+
       res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
       res.setHeader('Content-Disposition', `attachment; filename=tickets_${dayjs().format('YYYYMMDD_HHmmss')}.xlsx`);
       res.send(buffer);
