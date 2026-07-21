@@ -1,7 +1,7 @@
 import { useState, useEffect, useContext } from 'react'
 import { Link } from 'react-router-dom'
 import { Table, Tag, Input, Select, Button, Space, Modal, Form, message, Image, Card, DatePicker } from 'antd'
-import { SearchOutlined, PlusCircleOutlined, PictureOutlined, ReloadOutlined } from '@ant-design/icons'
+import { SearchOutlined, PlusCircleOutlined, PictureOutlined } from '@ant-design/icons'
 import { UserContext } from '../main'
 import ReactMarkdown from 'react-markdown'
 
@@ -45,6 +45,8 @@ export default function TicketList() {
   })
   const [modalVisible, setModalVisible] = useState(false)
   const [form] = Form.useForm()
+  const descriptionValue = Form.useWatch('description', form) || ''
+  const selectedCustomerId = Form.useWatch('customerId', form)
 
   // 客户列表（从飞书文档获取）
   const [customers, setCustomers] = useState([])
@@ -185,6 +187,32 @@ export default function TicketList() {
   }
 
   // 处理图片上传
+  const deleteUploadedImage = async (url) => {
+    if (!url) return
+    const filename = url.split('/').pop()
+    if (!filename) return
+    try {
+      await fetch(`/api/upload/${encodeURIComponent(filename)}`, { method: 'DELETE' })
+    } catch (error) {
+      console.warn('Delete uploaded image failed:', error)
+    }
+  }
+
+  const deleteUploadedImages = async (urls) => {
+    await Promise.all((urls || []).map(deleteUploadedImage))
+  }
+
+  const formatDateValue = (date) => {
+    if (!date) return undefined
+    const parsed = new Date(date)
+    if (Number.isNaN(parsed.getTime())) return undefined
+    return parsed.toLocaleDateString('zh-CN')
+  }
+
+  const selectedCustomer = customers.find(customer => customer.value === selectedCustomerId)
+  const selectedServiceLevel = selectedCustomer?.serviceLevel || ''
+  const selectedServiceExpireDate = formatDateValue(selectedCustomer?.serviceExpireDate) || ''
+
   const handleImageUpload = async (file) => {
     const formData = new FormData()
     formData.append('file', file)
@@ -199,7 +227,7 @@ export default function TicketList() {
         setDescriptionImages([...descriptionImages, data.url])
         // 在内容中插入图片 markdown
         const imageMarkdown = `\n![image](${data.url})\n`
-        const newContent = descriptionContent + imageMarkdown
+        const newContent = descriptionValue + imageMarkdown
         setDescriptionContent(newContent)
         form.setFieldsValue({ description: newContent })
         return true
@@ -221,7 +249,9 @@ export default function TicketList() {
         stage: undefined,
         productLine: undefined,
         platformVersion: undefined,
-        deployRegion: undefined
+        deployRegion: undefined,
+        serviceLevel: undefined,
+        serviceExpireDate: undefined
       })
       return
     }
@@ -240,6 +270,8 @@ export default function TicketList() {
       const platformVersion = customer.platformVersion || customer.currentVersion
       if (platformVersion) updates.platformVersion = platformVersion
       if (customer.deployRegion) updates.deployRegion = customer.deployRegion
+      updates.serviceLevel = customer.serviceLevel || ''
+      updates.serviceExpireDate = formatDateValue(customer.serviceExpireDate) || ''
 
       form.setFieldsValue(updates)
 
@@ -307,9 +339,16 @@ export default function TicketList() {
       })
 
       if (res.ok) {
+        const submittedDescription = values.description || ''
+        const unusedImages = descriptionImages.filter(url => !submittedDescription.includes(url))
+        if (unusedImages.length > 0) {
+          await deleteUploadedImages(unusedImages)
+        }
         message.success('工单创建成功')
         setModalVisible(false)
         form.resetFields()
+        setDescriptionContent('')
+        setDescriptionImages([])
         fetchTickets()
       } else {
         const errorData = await res.json().catch(() => ({}));
@@ -482,14 +521,25 @@ export default function TicketList() {
       <Modal
         title="新建工单"
         open={modalVisible}
-        onCancel={() => setModalVisible(false)}
-        onOk={() => form.submit()}
+        onCancel={() => {
+          setModalVisible(false)
+          form.resetFields()
+          deleteUploadedImages(descriptionImages)
+          setDescriptionContent('')
+          setDescriptionImages([])
+        }}
+        onOk={() => {
+          form.validateFields()
+            .then(handleCreateTicket)
+            .catch(() => message.error('请填写必填项后再提交'))
+        }}
         width={700}
       >
         <Form
           form={form}
           layout="vertical"
           onFinish={handleCreateTicket}
+          onFinishFailed={() => message.error('请填写必填项后再提交')}
         >
           <Form.Item
             name="title"
@@ -503,7 +553,10 @@ export default function TicketList() {
             label="问题描述"
             rules={[{ required: true, message: '请输入问题描述' }]}
           >
-            <div onPaste={async (e) => {
+            <TextArea
+              rows={4}
+              placeholder="请输入问题描述，支持直接粘贴图片..."
+              onPaste={async (e) => {
               const items = e.clipboardData.items
               for (const item of items) {
                 if (item.type.startsWith('image/')) {
@@ -513,17 +566,9 @@ export default function TicketList() {
                   break
                 }
               }
-            }}>
-              <TextArea
-                rows={4}
-                placeholder="请输入问题描述，支持直接粘贴图片..."
-                value={descriptionContent}
-                onChange={(e) => {
-                  setDescriptionContent(e.target.value)
-                  form.setFieldsValue({ description: e.target.value })
-                }}
-              />
-            </div>
+            }}
+              onChange={(e) => setDescriptionContent(e.target.value)}
+            />
           </Form.Item>
 
           {/* 图片预览 */}
@@ -546,9 +591,10 @@ export default function TicketList() {
                         setDescriptionImages(descriptionImages.filter((_, i) => i !== idx))
                         // 从内容中移除该图片的 markdown
                         const imgMarkdown = `![image](${url})`
-                        const newContent = descriptionContent.replace(imgMarkdown, '').trim()
+                        const newContent = descriptionValue.replace(imgMarkdown, '').trim()
                         setDescriptionContent(newContent)
                         form.setFieldsValue({ description: newContent })
+                        deleteUploadedImage(url)
                       }}
                     >
                       ×
@@ -599,10 +645,13 @@ export default function TicketList() {
               {customers.map(item => {
                 // 构建额外信息字符串
                 const extraInfo = [
+                  item.deployId,
                   item.productLines,
                   item.currentVersion,
                   item.deployRegion,
                   item.stage,
+                  item.serviceLevel,
+                  formatDateValue(item.serviceExpireDate),
                   item.siteDescription
                 ].filter(Boolean).join(' | ')
 
@@ -620,17 +669,6 @@ export default function TicketList() {
                 )
               })}
             </Select>
-            <Button
-              icon={<ReloadOutlined />}
-              onClick={fetchCustomers}
-              loading={customersLoading}
-              size="small"
-            >
-              刷新客户列表
-            </Button>
-            <span style={{ marginLeft: 8, color: '#999', fontSize: '12px' }}>
-              数据来自飞书文档
-            </span>
           </Form.Item>
 
           {/* 只有管理员可以分配给任意工程师，工程师只能分配给自己 */}
@@ -658,6 +696,18 @@ export default function TicketList() {
           )}
 
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
+            <Form.Item
+              label="服务等级"
+            >
+              <Input readOnly value={selectedServiceLevel} placeholder="选择客户后自动带入" />
+            </Form.Item>
+
+            <Form.Item
+              label="服务到期时间"
+            >
+              <Input readOnly value={selectedServiceExpireDate} placeholder="选择客户后自动带入" />
+            </Form.Item>
+
             <Form.Item
               name="stage"
               label="客户阶段"

@@ -28,10 +28,16 @@ const Customer = sequelize.models.Customer || sequelize.define('Customer', {
   licenseStatus: { type: DataTypes.STRING(64), field: 'license_status' },
   licenseExpireDate: { type: DataTypes.DATE, field: 'license_expire_date' },
   licenseRemainingDays: { type: DataTypes.INTEGER, field: 'license_remaining_days' },
+  serviceLevel: {
+    type: DataTypes.ENUM('标准服务', '高级服务', '定制服务'),
+    defaultValue: '标准服务',
+    field: 'service_level'
+  },
+  serviceExpireDate: { type: DataTypes.DATE, field: 'service_expire_date' },
   industry: { type: DataTypes.STRING(64), field: 'industry' },
   stage: {
-    type: DataTypes.ENUM('POC', 'pilot', 'promotion', 'mature', 'renewal'),
-    defaultValue: 'POC'
+    type: DataTypes.ENUM('临时', 'POC', '生产', 'pilot', 'promotion', 'mature', 'renewal'),
+    defaultValue: '临时'
   },
   slaLevel: {
     type: DataTypes.ENUM('standard', 'premium', 'enterprise'),
@@ -56,6 +62,130 @@ const Customer = sequelize.models.Customer || sequelize.define('Customer', {
 });
 
 class CustomerDAO {
+  static isDeprecatedEnvironment(envStatus) {
+    return String(envStatus || '').includes('废弃');
+  }
+
+  static normalizeCustomerStatusByEnvironment(data = {}) {
+    if (this.isDeprecatedEnvironment(data.envStatus)) {
+      return {
+        ...data,
+        status: 'inactive'
+      };
+    }
+    return data;
+  }
+
+  static normalizeServiceData(data = {}, existing = {}) {
+    const hasServiceLevel = data.serviceLevel !== undefined && data.serviceLevel !== null && data.serviceLevel !== '';
+    const hasServiceExpireDate = data.serviceExpireDate !== undefined;
+
+    return {
+      ...data,
+      serviceLevel: hasServiceLevel
+        ? data.serviceLevel
+        : (existing.serviceLevel || '标准服务'),
+      serviceExpireDate: hasServiceExpireDate
+        ? data.serviceExpireDate
+        : (existing.serviceExpireDate !== undefined ? existing.serviceExpireDate : (data.licenseExpireDate || null))
+    };
+  }
+
+  static normalizeManualCustomerData(data = {}, existing = {}) {
+    const normalizedData = this.normalizeCustomerStatusByEnvironment(this.normalizeServiceData({
+      ...data,
+      productLines: Array.isArray(data.productLines) ? data.productLines.join(',') : data.productLines
+    }, existing));
+    const source = data.source || existing.source || 'manual';
+    if (source === 'feishu') {
+      return normalizedData;
+    }
+
+    return this.normalizeCustomerStatusByEnvironment(this.normalizeServiceData({
+      ...normalizedData,
+      source,
+      envStatus: '已废弃',
+      envType: '临时',
+      stage: '临时'
+    }, existing));
+  }
+
+  static isInternalEnvironment(envType) {
+    return String(envType || '').includes('内部');
+  }
+
+  static filterSyncableCustomers(dataList) {
+    return dataList.filter(data => !this.isInternalEnvironment(data.envType));
+  }
+
+  static async deleteInternalEnvironmentCustomers(transaction) {
+    const [result] = await sequelize.query(
+      "DELETE FROM customers WHERE env_type LIKE '%内部%'",
+      { transaction }
+    );
+    return result?.changes || 0;
+  }
+
+  static async normalizeEnvironmentStages(transaction) {
+    const [productionResult] = await sequelize.query(
+      "UPDATE customers SET stage = '生产' WHERE env_type IS NOT NULL AND (env_type LIKE '%客户%' OR env_type LIKE '%生产%') AND stage != '生产'",
+      { transaction }
+    );
+    const [pocResult] = await sequelize.query(
+      "UPDATE customers SET stage = 'POC' WHERE env_type IS NOT NULL AND env_type LIKE '%POC%' AND stage != 'POC'",
+      { transaction }
+    );
+    return {
+      production: productionResult?.changes || 0,
+      poc: pocResult?.changes || 0
+    };
+  }
+
+  static async markMissingFeishuCustomersDeprecated(syncableCustomers, transaction) {
+    const ids = syncableCustomers.map(customer => customer.id).filter(Boolean);
+    if (ids.length === 0) {
+      console.warn('[CustomerDAO] 飞书同步结果为空，跳过废弃客户标记，避免误伤现有客户');
+      return 0;
+    }
+
+    const [rows] = await sequelize.query(
+      `SELECT COUNT(*) AS count
+       FROM customers
+       WHERE source = 'feishu'
+         AND id NOT IN (:ids)
+         AND COALESCE(env_status, '') != '已废弃'`,
+      {
+        replacements: { ids },
+        transaction
+      }
+    );
+    const deprecatedCount = Number(rows?.[0]?.count || 0);
+
+    await sequelize.query(
+      `UPDATE customers
+       SET env_status = '已废弃', status = 'inactive', updatedAt = datetime('now')
+       WHERE source = 'feishu'
+         AND id NOT IN (:ids)
+         AND COALESCE(env_status, '') != '已废弃'`,
+      {
+        replacements: { ids },
+        transaction
+      }
+    );
+    return deprecatedCount;
+  }
+
+  static async normalizeDeprecatedCustomerStatuses(transaction) {
+    const [result] = await sequelize.query(
+      `UPDATE customers
+       SET status = 'inactive', updatedAt = datetime('now')
+       WHERE env_status LIKE '%废弃%'
+         AND status != 'inactive'`,
+      { transaction }
+    );
+    return result?.changes || 0;
+  }
+
   /**
    * 获取所有客户（优先从数据库读取）
    */
@@ -106,10 +236,7 @@ class CustomerDAO {
    */
   static async create(data) {
     try {
-      const customer = await Customer.create({
-        ...data,
-        source: data.source || 'manual'
-      });
+      const customer = await Customer.create(this.normalizeManualCustomerData(data));
       console.log('[CustomerDAO] 创建客户:', customer.id);
       return customer.toJSON();
     } catch (error) {
@@ -123,7 +250,8 @@ class CustomerDAO {
    */
   static async upsert(data) {
     try {
-      const [customer, created] = await Customer.upsert(data, {
+      const upsertData = this.normalizeManualCustomerData(data);
+      const [customer, created] = await Customer.upsert(upsertData, {
         conflictColumns: ['id']
       });
       console.log(`[CustomerDAO] ${created ? '创建' : '更新'}客户:`, customer.id);
@@ -139,16 +267,18 @@ class CustomerDAO {
    */
   static async bulkCreate(dataList) {
     try {
+      const syncableCustomers = this.filterSyncableCustomers(dataList);
       // 使用事务批量插入或更新
       const result = await sequelize.transaction(async (t) => {
         const results = [];
-        for (const data of dataList) {
+        for (const data of syncableCustomers) {
+          const existing = await Customer.findByPk(data.id, { transaction: t });
           // 序列化数组字段为字符串
-          const serializedData = {
+          const serializedData = this.normalizeCustomerStatusByEnvironment(this.normalizeServiceData({
             ...data,
             source: 'feishu',
             productLines: Array.isArray(data.productLines) ? data.productLines.join(',') : data.productLines
-          };
+          }, existing ? existing.toJSON() : {}));
           try {
             const [customer] = await Customer.upsert(serializedData, { transaction: t });
             results.push(customer.toJSON());
@@ -158,9 +288,17 @@ class CustomerDAO {
             throw err;
           }
         }
+        const deprecated = await this.markMissingFeishuCustomersDeprecated(syncableCustomers, t);
+        if (deprecated > 0) {
+          console.log(`[CustomerDAO] 已标记 ${deprecated} 个飞书缺失客户为已废弃`);
+        }
+        const inactiveNormalized = await this.normalizeDeprecatedCustomerStatuses(t);
+        if (inactiveNormalized > 0) {
+          console.log(`[CustomerDAO] 已将 ${inactiveNormalized} 个已废弃客户状态改为不活跃`);
+        }
         return results;
       });
-      console.log(`[CustomerDAO] 批量同步 ${result.length} 个客户`);
+      console.log(`[CustomerDAO] 批量同步 ${result.length} 个客户，跳过内部环境 ${dataList.length - syncableCustomers.length} 个`);
       return result;
     } catch (error) {
       console.error('[CustomerDAO] bulkCreate error:', error.message);
@@ -177,7 +315,7 @@ class CustomerDAO {
       if (!customer) {
         throw new Error('客户不存在');
       }
-      await customer.update(data);
+      await customer.update(this.normalizeManualCustomerData(data, customer.toJSON()));
       console.log('[CustomerDAO] 更新客户:', id);
       return customer.toJSON();
     } catch (error) {
@@ -191,11 +329,32 @@ class CustomerDAO {
    */
   static async delete(id) {
     try {
-      const customer = await Customer.findByPk(id);
-      if (!customer) {
-        throw new Error('客户不存在');
-      }
-      await customer.destroy();
+      await sequelize.transaction(async (transaction) => {
+        const customer = await Customer.findByPk(id, { transaction });
+        if (!customer) {
+          throw new Error('客户不存在');
+        }
+
+        // Tickets keep a redundant customer_name for history. Clear only the
+        // foreign-key column so deleting a customer does not break old cases.
+        await sequelize.query(
+          'UPDATE tickets SET customer_id = NULL WHERE customer_id = ?',
+          { replacements: [id], transaction }
+        );
+
+        const [legacyTicketTables] = await sequelize.query(
+          "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'tickets_old'",
+          { transaction }
+        );
+        if (legacyTicketTables.length > 0) {
+          await sequelize.query(
+            'UPDATE tickets_old SET customer_id = NULL WHERE customer_id = ?',
+            { replacements: [id], transaction }
+          );
+        }
+
+        await customer.destroy({ transaction });
+      });
       console.log('[CustomerDAO] 删除客户:', id);
       return true;
     } catch (error) {
@@ -236,19 +395,25 @@ class CustomerDAO {
     try {
       const customers = await Customer.findAll({
         where: { status: 'active' },
-        attributes: ['id', 'name', 'stage', 'productLines', 'currentVersion', 'deployRegion', 'siteDescription'],
+        attributes: ['id', 'name', 'deployId', 'stage', 'productLines', 'currentVersion', 'deployRegion', 'siteDescription', 'envStatus', 'serviceLevel', 'serviceExpireDate'],
         order: [['name', 'ASC']]
       });
-      return customers.map(c => ({
-        value: c.id,
-        label: c.name,
-        stage: c.stage,
-        productLines: c.productLines,
-        currentVersion: c.currentVersion,
-        platformVersion: c.currentVersion,
-        deployRegion: c.deployRegion,
-        siteDescription: c.siteDescription
-      }));
+      return customers
+        .map(c => c.toJSON())
+        .filter(c => c.envStatus !== '已废弃')
+        .map(c => ({
+          value: c.id,
+          label: c.name,
+          deployId: c.deployId,
+          stage: c.stage,
+          productLines: c.productLines,
+          currentVersion: c.currentVersion,
+          platformVersion: c.currentVersion,
+          deployRegion: c.deployRegion,
+          siteDescription: c.siteDescription,
+          serviceLevel: c.serviceLevel,
+          serviceExpireDate: c.serviceExpireDate
+        }));
     } catch (error) {
       console.error('[CustomerDAO] getOptions error:', error.message);
       return [];
@@ -278,8 +443,23 @@ class CustomerDAO {
       // 从飞书获取最新数据
       const feishuCustomers = await feishuDocService.fetchCustomers();
 
+      const deleted = await this.deleteInternalEnvironmentCustomers();
+      if (deleted > 0) {
+        console.log(`[CustomerDAO] 已清理内部环境客户 ${deleted} 个`);
+      }
+
       // 批量写入数据库
       const result = await this.bulkCreate(feishuCustomers);
+
+      const normalized = await this.normalizeEnvironmentStages();
+      if (normalized.production > 0 || normalized.poc > 0) {
+        console.log(`[CustomerDAO] 已规范化客户阶段：生产 ${normalized.production} 个，POC ${normalized.poc} 个`);
+      }
+
+      const inactiveNormalized = await this.normalizeDeprecatedCustomerStatuses();
+      if (inactiveNormalized > 0) {
+        console.log(`[CustomerDAO] 已将 ${inactiveNormalized} 个已废弃客户状态改为不活跃`);
+      }
 
       console.log(`[CustomerDAO] 飞书同步完成，共 ${result.length} 个客户`);
       return result;
@@ -324,6 +504,55 @@ class CustomerDAO {
       console.error('[CustomerDAO] getStats error:', error.message);
       return null;
     }
+  }
+
+  static async getFieldOptions() {
+    const { QueryTypes } = require('sequelize');
+    const fields = {
+      cloudVendor: 'cloud_vendor',
+      stage: 'stage',
+      slaLevel: 'sla_level',
+      serviceLevel: 'service_level',
+      status: 'status',
+      envStatus: 'env_status',
+      envType: 'env_type',
+      licenseStatus: 'license_status'
+    };
+    const labelMaps = {
+      slaLevel: {
+        standard: '标准',
+        premium: '高级',
+        enterprise: '企业'
+      },
+      status: {
+        active: '活跃',
+        inactive: '非活跃'
+      },
+      serviceLevel: {
+        '标准服务': '标准服务',
+        '高级服务': '高级服务',
+        '定制服务': '定制服务'
+      }
+    };
+    const result = {};
+
+    for (const [key, column] of Object.entries(fields)) {
+      const rows = await sequelize.query(
+        `SELECT ${column} AS value, COUNT(*) AS count
+         FROM customers
+         WHERE ${column} IS NOT NULL AND TRIM(${column}) != ''
+         GROUP BY ${column}
+         ORDER BY count DESC, ${column}`,
+        { type: QueryTypes.SELECT }
+      );
+      result[key] = rows.map(row => ({
+        value: row.value,
+        label: labelMaps[key]?.[row.value] || row.value,
+        count: row.count
+      }));
+    }
+
+    return result;
   }
 }
 

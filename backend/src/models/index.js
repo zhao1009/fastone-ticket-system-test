@@ -33,7 +33,7 @@ const Ticket = sequelize.define('Ticket', {
 
   // 分类
   priority: { type: DataTypes.ENUM('P0', 'P1', 'P2', 'P3'), defaultValue: 'P2' },
-  stage: { type: DataTypes.ENUM('POC', 'pilot', 'promotion', 'mature', 'renewal') },
+  stage: { type: DataTypes.ENUM('临时', 'POC', '生产', 'pilot', 'promotion', 'mature', 'renewal') },
   productLine: { type: DataTypes.STRING(64), field: 'product_line' },
   platformVersion: { type: DataTypes.STRING(32), field: 'platform_version' },
   deployRegion: { type: DataTypes.STRING(32), field: 'deploy_region' },
@@ -87,6 +87,65 @@ const Message = sequelize.define('Message', {
   updatedAt: false
 });
 
+// TicketAttachment 模型：索引工单描述和回复正文中的 /uploads 图片
+const TicketAttachment = sequelize.define('TicketAttachment', {
+  id: {
+    type: DataTypes.UUID,
+    primaryKey: true,
+    defaultValue: DataTypes.UUIDV4
+  },
+  ticketId: {
+    type: DataTypes.STRING(32),
+    field: 'ticket_id',
+    allowNull: false
+  },
+  messageId: {
+    type: DataTypes.INTEGER,
+    field: 'message_id',
+    allowNull: true
+  },
+  sourceType: {
+    type: DataTypes.ENUM('ticket_description', 'message_content', 'attachment'),
+    field: 'source_type',
+    allowNull: false
+  },
+  fileUrl: {
+    type: DataTypes.STRING(512),
+    field: 'file_url',
+    allowNull: false
+  },
+  fileName: {
+    type: DataTypes.STRING(255),
+    field: 'file_name'
+  },
+  filePath: {
+    type: DataTypes.STRING(512),
+    field: 'file_path'
+  },
+  mimeType: {
+    type: DataTypes.STRING(128),
+    field: 'mime_type'
+  },
+  fileSize: {
+    type: DataTypes.INTEGER,
+    field: 'file_size'
+  },
+  fileHash: {
+    type: DataTypes.STRING(128),
+    field: 'file_hash'
+  }
+}, {
+  tableName: 'ticket_attachments',
+  timestamps: true,
+  createdAt: 'createdAt',
+  updatedAt: 'updatedAt',
+  indexes: [
+    { fields: ['ticket_id'] },
+    { fields: ['message_id'] },
+    { fields: ['file_url'] }
+  ]
+});
+
 // Engineer 模型
 const Engineer = sequelize.define('Engineer', {
   id: { type: DataTypes.STRING(64), primaryKey: true },
@@ -130,11 +189,17 @@ const Customer = sequelize.define('Customer', {
   licenseStatus: { type: DataTypes.STRING(64), field: 'license_status' },
   licenseExpireDate: { type: DataTypes.DATE, field: 'license_expire_date' },
   licenseRemainingDays: { type: DataTypes.INTEGER, field: 'license_remaining_days' },
+  serviceLevel: {
+    type: DataTypes.ENUM('标准服务', '高级服务', '定制服务'),
+    defaultValue: '标准服务',
+    field: 'service_level'
+  },
+  serviceExpireDate: { type: DataTypes.DATE, field: 'service_expire_date' },
   // 通用字段
   industry: { type: DataTypes.STRING(64), field: 'industry' },
   stage: {
-    type: DataTypes.ENUM('POC', 'pilot', 'promotion', 'mature', 'renewal'),
-    defaultValue: 'POC'
+    type: DataTypes.ENUM('临时', 'POC', '生产', 'pilot', 'promotion', 'mature', 'renewal'),
+    defaultValue: '临时'
   },
   slaLevel: {
     type: DataTypes.ENUM('standard', 'premium', 'enterprise'),
@@ -153,6 +218,40 @@ const Customer = sequelize.define('Customer', {
   }
 }, {
   tableName: 'customers',
+  timestamps: true,
+  createdAt: 'created_at',
+  updatedAt: 'updated_at'
+});
+
+// CustomerProfile 模型：客户 Profile 独立持久化，避免被飞书客户同步覆盖
+const CustomerProfile = sequelize.define('CustomerProfile', {
+  customerId: {
+    type: DataTypes.STRING(64),
+    primaryKey: true,
+    field: 'customer_id',
+    allowNull: false
+  },
+  summary: { type: DataTypes.TEXT },
+  businessBackground: { type: DataTypes.TEXT, field: 'business_background' },
+  usageScenario: { type: DataTypes.TEXT, field: 'usage_scenario' },
+  keyContacts: { type: DataTypes.TEXT, field: 'key_contacts' },
+  successCriteria: { type: DataTypes.TEXT, field: 'success_criteria' },
+  risks: { type: DataTypes.TEXT },
+  nextSteps: { type: DataTypes.TEXT, field: 'next_steps' },
+  monitoringRetentionDays: { type: DataTypes.STRING(64), field: 'monitoring_retention_days' },
+  taskDataRetention: { type: DataTypes.STRING(64), field: 'task_data_retention' },
+  alertConfigured: { type: DataTypes.STRING(64), field: 'alert_configured' },
+  backupConfigured: { type: DataTypes.STRING(64), field: 'backup_configured' },
+  clusterHaStatus: { type: DataTypes.STRING(128), field: 'cluster_ha_status' },
+  ntpSyncCheck: { type: DataTypes.STRING(128), field: 'ntp_sync_check' },
+  idleNodes: { type: DataTypes.STRING(128), field: 'idle_nodes' },
+  fschedVersion: { type: DataTypes.STRING(128), field: 'fsched_version' },
+  authSystem: { type: DataTypes.STRING(255), field: 'auth_system' },
+  accountInfo: { type: DataTypes.TEXT, field: 'account_info' },
+  customConfig: { type: DataTypes.TEXT, field: 'custom_config' },
+  notes: { type: DataTypes.TEXT }
+}, {
+  tableName: 'customer_profiles',
   timestamps: true,
   createdAt: 'created_at',
   updatedAt: 'updated_at'
@@ -184,12 +283,24 @@ Customer.bulkCreate = async function(dataList) {
 };
 
 Customer.destroy = async function(options) {
-  return await sequelize.query(`DELETE FROM customers WHERE id = '${options.where.id}'`);
+  return await CustomerDAO.delete(options.where.id);
 };
 
 // 添加 DAO 特有的方法
 Customer.search = async function(keyword) {
   return await CustomerDAO.search(keyword);
+};
+
+Customer.findByName = async function(name) {
+  return await CustomerDAO.findByName(name);
+};
+
+Customer.updateById = async function(id, data) {
+  return await CustomerDAO.update(id, data);
+};
+
+Customer.delete = async function(id) {
+  return await CustomerDAO.delete(id);
 };
 
 Customer.getOptions = async function() {
@@ -212,8 +323,15 @@ Customer.syncFromFeishu = async function() {
 Ticket.hasMany(Message, { foreignKey: 'ticketId', as: 'messages' });
 Message.belongsTo(Ticket, { foreignKey: 'ticketId' });
 
+Ticket.hasMany(TicketAttachment, { foreignKey: 'ticketId', as: 'attachments' });
+TicketAttachment.belongsTo(Ticket, { foreignKey: 'ticketId' });
+Message.hasMany(TicketAttachment, { foreignKey: 'messageId', as: 'fileAttachments' });
+TicketAttachment.belongsTo(Message, { foreignKey: 'messageId' });
+
 Ticket.belongsTo(Engineer, { foreignKey: 'assigneeId', as: 'assignee' });
 // Customer 关联不再使用外键约束，因为数据来自飞书文档
 Ticket.belongsTo(Customer, { foreignKey: 'customerId', constraints: false });
+Customer.hasOne(CustomerProfile, { foreignKey: 'customerId', as: 'profile', constraints: false });
+CustomerProfile.belongsTo(Customer, { foreignKey: 'customerId', as: 'customer', constraints: false });
 
-module.exports = { sequelize, Ticket, Message, Engineer, Customer, Config, CustomerDAO };
+module.exports = { sequelize, Ticket, Message, TicketAttachment, Engineer, Customer, CustomerProfile, Config, CustomerDAO };

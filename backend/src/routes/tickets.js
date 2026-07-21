@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
-const { Ticket, Message, Engineer, Customer } = require('../models');
+const { Ticket, Message, TicketAttachment, Engineer, Customer } = require('../models');
+const attachmentService = require('../services/attachmentService');
 const { Op } = require('sequelize');
 
 // 获取工单列表
@@ -79,6 +80,7 @@ router.get('/:id', async (req, res) => {
     const ticket = await Ticket.findByPk(req.params.id, {
       include: [
         { model: Message, as: 'messages', order: [['createdAt', 'ASC']] },
+        { model: TicketAttachment, as: 'attachments' },
         { model: Engineer, as: 'assignee', attributes: ['id', 'name', 'email'] }
       ]
     });
@@ -172,6 +174,15 @@ router.post('/', async (req, res) => {
     }
     
     const ticket = await Ticket.create(ticketData);
+    await attachmentService.reconcileAttachments({
+      TicketAttachment,
+      Ticket,
+      Message,
+      ticketId: ticket.id,
+      messageId: null,
+      sourceType: 'ticket_description',
+      content: ticket.description
+    });
     
     // 返回创建的工单，包含客户详情
     const result = ticket.toJSON();
@@ -233,6 +244,16 @@ router.post('/:id/reply', async (req, res) => {
     }
     
     const message = await Message.create(messageData);
+    await attachmentService.reconcileAttachments({
+      TicketAttachment,
+      Ticket,
+      Message,
+      ticketId: req.params.id,
+      messageId: message.id,
+      sourceType: 'message_content',
+      content: message.content,
+      attachments: message.attachments
+    });
     
     // 获取工单信息
     const ticket = await Ticket.findByPk(req.params.id);
@@ -293,7 +314,18 @@ router.delete('/:id', async (req, res) => {
     if (!ticket) {
       return res.status(404).json({ error: 'Ticket not found' });
     }
+    const attachmentRecords = await TicketAttachment.findAll({ where: { ticketId: req.params.id } });
+    const fileUrls = [...new Set(attachmentRecords.map(record => record.fileUrl))];
+    await TicketAttachment.destroy({ where: { ticketId: req.params.id } });
+    await Message.destroy({ where: { ticketId: req.params.id } });
     await ticket.destroy();
+    for (const fileUrl of fileUrls) {
+      await attachmentService.deleteUploadedFileIfUnused(fileUrl, {
+        TicketAttachment,
+        Ticket,
+        Message
+      });
+    }
     res.json({ success: true });
   } catch (error) {
     res.status(500).json({ error: error.message });

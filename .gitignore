@@ -43,3 +43,5 @@ test-flow.sh
 
 # Local nested project copies
 ticket-system/
+database.sqlite*
+*.sqlite.accidental*

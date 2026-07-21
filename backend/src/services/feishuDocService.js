@@ -165,6 +165,10 @@ class FeishuDocService {
 
     const customerId = getField(['客户 ID', '部署 ID', '客户编号', 'ID', 'id', 'CustID', '客户代码']);
     if (!customerId) return null; // 必须有客户 ID
+    const envType = getField(['环境类型', 'env_type', 'EnvType']);
+    if (this.isInternalEnvironment(envType)) return null;
+
+    const licenseExpireDate = this.parseDate(getField(['License 到期时间', 'license_expire_date', 'LicenseExpireDate']));
 
     return {
       id: String(customerId).trim(),
@@ -182,14 +186,16 @@ class FeishuDocService {
       sc: getField(['SC', 'sc', 'Sc']),
       support: getField(['Support', 'support', 'Support']),
       envStatus: getField(['环境状态', 'env_status', 'EnvStatus']),
-      envType: getField(['环境类型', 'env_type', 'EnvType']),
+      envType,
       envCreateTime: this.parseDate(getField(['环境创建时间', 'env_create_time', 'EnvCreateTime'])),
       licenseStatus: getField(['License 状态', 'license_status', 'LicenseStatus']),
-      licenseExpireDate: this.parseDate(getField(['License 到期时间', 'license_expire_date', 'LicenseExpireDate'])),
+      licenseExpireDate,
       licenseRemainingDays: getField(['License 剩余天数', 'license_remaining_days', 'LicenseRemainingDays']),
+      serviceLevel: '标准服务',
+      serviceExpireDate: licenseExpireDate,
       // 通用字段
-      stage: this.normalizeStage(getField(['客户阶段', 'Stage', '阶段', 'stage'])),
-      slaLevel: getField(['SLA 等级', 'SLA', 'slaLevel', '服务等级']) || 'standard',
+      stage: this.stageFromEnvironment(envType) || this.normalizeStage(getField(['客户阶段', 'Stage', '阶段', 'stage'])),
+      slaLevel: getField(['SLA 等级', 'SLA', 'slaLevel']) || 'standard',
       remark: getField(['备注', 'Remark', '备注信息', 'remark']),
       status: this.normalizeStatus(getField(['状态', 'Status', '客户状态', 'status']))
     };
@@ -222,6 +228,10 @@ class FeishuDocService {
     // 客户 ID 优先使用"部署 ID"列的值（如果没有单独的客户 ID 列）
     const customerId = deployIdValue || getField(['客户 ID', 'ID', 'id', 'CustID']);
     if (!customerId) return null;
+    const envType = getField(['环境类型', 'env_type']);
+    if (this.isInternalEnvironment(envType)) return null;
+
+    const licenseExpireDate = this.parseDate(getField(['License 到期时间', 'license_expire_date']));
 
     return {
       id: String(customerId).trim(),
@@ -239,14 +249,16 @@ class FeishuDocService {
       sc: getField(['SC', 'sc']),
       support: getField(['Support', 'support']),
       envStatus: getField(['环境状态', 'env_status']),
-      envType: getField(['环境类型', 'env_type']),
+      envType,
       envCreateTime: this.parseDate(getField(['环境创建时间', 'env_create_time'])),
       licenseStatus: getField(['License 状态', 'license_status']),
-      licenseExpireDate: this.parseDate(getField(['License 到期时间', 'license_expire_date'])),
+      licenseExpireDate,
       licenseRemainingDays: getField(['License 剩余天数', 'license_remaining_days']),
+      serviceLevel: '标准服务',
+      serviceExpireDate: licenseExpireDate,
       // 通用字段
-      stage: this.normalizeStage(getField(['客户阶段', 'Stage', '阶段'])),
-      slaLevel: getField(['SLA 等级', 'SLA', '服务等级']) || 'standard',
+      stage: this.stageFromEnvironment(envType) || this.normalizeStage(getField(['客户阶段', 'Stage', '阶段'])),
+      slaLevel: getField(['SLA 等级', 'SLA']) || 'standard',
       remark: getField(['备注', 'Remark']),
       status: this.normalizeStatus(getField(['状态', 'Status']))
     };
@@ -259,12 +271,27 @@ class FeishuDocService {
     if (!stage) return 'POC';
     const stageMap = {
       'poc': 'POC', 'POC': 'POC', '试用': 'POC', '测试': 'POC',
+      '生产': '生产', '客户': '生产', '客户环境': '生产', 'production': '生产', 'prod': '生产',
       'pilot': 'pilot', 'Pilot': 'pilot', '试点': 'pilot',
       'promotion': 'promotion', '推广': 'promotion', '推广期': 'promotion',
       'mature': 'mature', '成熟': 'mature', '成熟期': 'mature',
       'renewal': 'renewal', '续约': 'renewal', '续约期': 'renewal'
     };
     return stageMap[String(stage).toLowerCase()] || 'POC';
+  }
+
+  isInternalEnvironment(envType) {
+    return String(envType || '').includes('内部');
+  }
+
+  stageFromEnvironment(envType) {
+    const value = String(envType || '').toLowerCase();
+    if (!value) return null;
+    if (value.includes('poc')) return 'POC';
+    if (value.includes('客户') || value.includes('生产') || value.includes('production') || value.includes('prod')) {
+      return '生产';
+    }
+    return null;
   }
 
   /**
@@ -426,7 +453,7 @@ class FeishuDocService {
   async getCustomerOptions() {
     const customers = await this.getAllCustomers();
     return customers
-      .filter(c => c.status === 'active')
+      .filter(c => c.status === 'active' && c.envStatus !== '已废弃')
       .map(c => ({
         value: c.id,
         label: c.name,

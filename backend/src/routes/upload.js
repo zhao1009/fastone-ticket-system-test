@@ -3,6 +3,8 @@ const router = express.Router();
 const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
+const { Ticket, Message, TicketAttachment } = require('../models');
+const attachmentService = require('../services/attachmentService');
 
 // 确保上传目录存在
 const uploadDir = path.join(__dirname, '../../uploads');
@@ -51,6 +53,27 @@ router.post('/', upload.single('file'), (req, res) => {
       filename: req.file.filename,
       originalName: req.file.originalname,
       size: req.file.size
+    });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// 删除未被工单/回复引用的上传图片
+router.delete('/:filename', async (req, res) => {
+  try {
+    const filename = path.basename(req.params.filename);
+    const fileUrl = `/uploads/${filename}`;
+    const deleted = await attachmentService.deleteUploadedFileIfUnused(fileUrl, {
+      Ticket,
+      Message,
+      TicketAttachment
+    });
+
+    res.json({
+      success: true,
+      deleted,
+      message: deleted ? '图片已删除' : '图片仍被引用或文件不存在，未删除'
     });
   } catch (error) {
     res.status(500).json({ error: error.message });

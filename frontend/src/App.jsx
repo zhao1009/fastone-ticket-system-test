@@ -3,6 +3,7 @@ import { Layout, Menu, Button, Tag, Space } from 'antd'
 import {
   FileTextOutlined,
   BarChartOutlined,
+  TeamOutlined,
   SettingOutlined,
   LogoutOutlined
 } from '@ant-design/icons'
@@ -14,6 +15,7 @@ const { Header, Sider, Content } = Layout
 export default function App() {
   const location = useLocation()
   const { user, isAdmin, logout } = useContext(UserContext)
+  const selectedKey = location.pathname.startsWith('/customer') ? '/customers' : location.pathname
 
   const roleMap = {
     engineer: '工程师',
@@ -28,13 +30,16 @@ export default function App() {
         <div style={{ height: 32, margin: 16, background: 'rgba(255,255,255,0.2)', borderRadius: 4, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontWeight: 'bold' }}>
           🎫 工单系统
         </div>
-        <Menu theme="dark" mode="inline" selectedKeys={[location.pathname]}>
+        <Menu theme="dark" mode="inline" selectedKeys={[selectedKey]}>
           <Menu.Item key="/" icon={<FileTextOutlined />}>
             <Link to="/">工单列表</Link>
           </Menu.Item>
           {/* 所有用户都显示数据看板 */}
           <Menu.Item key="/dashboard" icon={<BarChartOutlined />}>
             <Link to="/dashboard">数据看板</Link>
+          </Menu.Item>
+          <Menu.Item key="/customers" icon={<TeamOutlined />}>
+            <Link to="/customers">客户列表</Link>
           </Menu.Item>
           {/* 只有管理员显示管理后台 */}
           {isAdmin && (

@@ -11,6 +11,7 @@ import TicketDetail from './pages/TicketDetail'
 import Dashboard from './pages/Dashboard'
 import PersonalDashboard from './pages/PersonalDashboard'
 import Admin from './pages/Admin'
+import CustomerProfile from './pages/CustomerProfile'
 
 // 用户上下文
 export const UserContext = React.createContext(null)
@@ -62,8 +63,10 @@ function AppWithAuth() {
             <Route path="ticket/:id" element={<TicketDetail />} />
             {/* 管理员显示全局数据看板，工程师显示个人数据看板 */}
             <Route path="dashboard" element={isAdmin ? <Dashboard /> : <PersonalDashboard />} />
+            <Route path="customers" element={<Admin customerOnly />} />
             {/* 只有管理员可以访问管理后台 */}
             <Route path="admin" element={isAdmin ? <Admin /> : <Navigate to="/" />} />
+            <Route path="customer/:id/profile" element={<CustomerProfile />} />
           </Route>
         </Routes>
       </BrowserRouter>
