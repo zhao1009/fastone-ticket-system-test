@@ -1,5 +1,5 @@
 import { useState, useEffect, useContext } from 'react'
-import { useParams, useNavigate } from 'react-router-dom'
+import { Link, useParams, useNavigate, useLocation } from 'react-router-dom'
 import {
   Descriptions, Tag, Card, List, Input, Button,
   Space, Divider, Select, message, Timeline, Image
@@ -24,6 +24,7 @@ const statusOptions = [
 export default function TicketDetail() {
   const { id } = useParams()
   const navigate = useNavigate()
+  const location = useLocation()
   const { user, isAdmin } = useContext(UserContext)
   const [ticket, setTicket] = useState(null)
   const [loading, setLoading] = useState(true)
@@ -69,6 +70,21 @@ export default function TicketDetail() {
       console.error('Fetch engineers error:', error)
       message.error('加载工程师列表失败')
     }
+  }
+
+  const deleteUploadedImage = async (url) => {
+    if (!url) return
+    const filename = url.split('/').pop()
+    if (!filename) return
+    try {
+      await fetch(`/api/upload/${encodeURIComponent(filename)}`, { method: 'DELETE' })
+    } catch (error) {
+      console.warn('Delete uploaded image failed:', error)
+    }
+  }
+
+  const deleteUploadedImages = async (urls) => {
+    await Promise.all((urls || []).map(deleteUploadedImage))
   }
 
   const handleImageUpload = async (file) => {
@@ -124,6 +140,11 @@ export default function TicketDetail() {
       })
 
       if (res.ok) {
+        const submittedContent = replyContent
+        const unusedImages = replyImages.filter(url => !submittedContent.includes(url))
+        if (unusedImages.length > 0) {
+          await deleteUploadedImages(unusedImages)
+        }
         message.success(closeTicket ? '回复已发送，工单已关闭' : isInternal ? '内部备注已添加' : '回复已发送')
         setReplyContent('')
         setReplyImages([])
@@ -181,6 +202,22 @@ export default function TicketDetail() {
   if (loading) return <div>加载中...</div>
   if (!ticket) return <div>工单不存在</div>
 
+  const customerDetail = ticket.customerDetail || {}
+  const platformVersion = ticket.platformVersion || customerDetail.currentVersion || '-'
+  const siteDescription = customerDetail.siteDescription || '-'
+  const serviceLevel = customerDetail.serviceLevel || '-'
+  const customerStage = ticket.stage || customerDetail.stage || '-'
+  const renderInfoTag = (value) => (
+    value && value !== '-'
+      ? <Tag color="blue" style={{ marginInlineEnd: 0 }}>{value}</Tag>
+      : '-'
+  )
+  const renderStageTag = (value) => (
+    value && value !== '-'
+      ? <Tag color="green" style={{ marginInlineEnd: 0 }}>{value}</Tag>
+      : '-'
+  )
+
   return (
     <div>
       <Button icon={<ArrowLeftOutlined />} onClick={() => navigate('/')}>
@@ -200,6 +237,18 @@ export default function TicketDetail() {
           <Descriptions.Item label="优先级">
             <Tag color={priorityColors[ticket.priority]}>{ticket.priority}</Tag>
           </Descriptions.Item>
+          <Descriptions.Item label="客户">
+            {ticket.customerId ? (
+              <Link
+                to={`/customer/${encodeURIComponent(ticket.customerId)}/profile`}
+                state={{ from: `${location.pathname}${location.search}` }}
+              >
+                {ticket.customerName || ticket.customerId}
+              </Link>
+            ) : (
+              ticket.customerName || '-'
+            )}
+          </Descriptions.Item>
           <Descriptions.Item label="状态">
             <Select
               value={ticket.status}
@@ -211,10 +260,6 @@ export default function TicketDetail() {
               ))}
             </Select>
           </Descriptions.Item>
-          <Descriptions.Item label="客户">{ticket.customerName}</Descriptions.Item>
-          <Descriptions.Item label="渠道">{ticket.channel}</Descriptions.Item>
-          <Descriptions.Item label="产品线">{ticket.productLine || '-'}</Descriptions.Item>
-          <Descriptions.Item label="部署区域">{ticket.deployRegion || '-'}</Descriptions.Item>
           <Descriptions.Item label="负责人">
             <Select
               value={ticket.assigneeId}
@@ -227,6 +272,12 @@ export default function TicketDetail() {
               ))}
             </Select>
           </Descriptions.Item>
+          <Descriptions.Item label="客户阶段">{renderStageTag(customerStage)}</Descriptions.Item>
+          <Descriptions.Item label="产品线">{renderInfoTag(ticket.productLine)}</Descriptions.Item>
+          <Descriptions.Item label="版本">{renderInfoTag(platformVersion)}</Descriptions.Item>
+          <Descriptions.Item label="部署区域">{ticket.deployRegion || '-'}</Descriptions.Item>
+          <Descriptions.Item label="站点描述">{siteDescription}</Descriptions.Item>
+          <Descriptions.Item label="服务等级">{renderInfoTag(serviceLevel)}</Descriptions.Item>
           <Descriptions.Item label="创建时间">
             {new Date(ticket.createdAt).toLocaleString('zh-CN')}
           </Descriptions.Item>

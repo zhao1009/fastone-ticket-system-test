@@ -259,9 +259,8 @@ router.get('/trend', async (req, res) => {
 // 导出工单数据 - 优化版本（流式处理 + 分页）
 router.get('/export', async (req, res) => {
   try {
-    const { startDate, endDate, format = 'xlsx', userId, customer, assignee, priority, status, stage } = req.query;
+    const { startDate, endDate, format = 'xlsx', userId } = req.query;
 
-    // 构建时间范围查询条件
     const where = {};
     if (startDate || endDate) {
       where.createdAt = {};
@@ -272,13 +271,6 @@ router.get('/export', async (req, res) => {
         where.createdAt[Op.lte] = new Date(endDate + 'T23:59:59');
       }
     }
-
-    // 添加筛选条件
-    if (customer) where.customerId = customer;
-    if (assignee) where.assigneeId = assignee;
-    if (priority) where.priority = priority;
-    if (status) where.status = status;
-    if (stage) where.stage = stage;
 
     // 如果指定了用户ID，需要特殊处理
     let userTicketIds = [];
@@ -298,6 +290,26 @@ router.get('/export', async (req, res) => {
       ];
     }
 
+    const loadCustomerMap = async (tickets) => {
+      const customerIds = [...new Set(tickets.map(t => t.customerId).filter(Boolean))];
+      if (customerIds.length === 0) return {};
+
+      const rows = await sequelize.query(
+        `SELECT id, service_level AS serviceLevel, current_version AS currentVersion
+         FROM customers
+         WHERE id IN (:customerIds)`,
+        {
+          replacements: { customerIds },
+          type: sequelize.QueryTypes.SELECT
+        }
+      );
+
+      return rows.reduce((acc, customer) => {
+        acc[customer.id] = customer;
+        return acc;
+      }, {});
+    };
+
     if (format === 'csv') {
       // CSV 格式 - 流式处理
       res.setHeader('Content-Type', 'text/csv; charset=utf-8');
@@ -308,7 +320,8 @@ router.get('/export', async (req, res) => {
 
       // 写入表头
       const headers = ['工单编号', '标题', '客户名称', '问题描述', '优先级', '状态', '负责人',
-                       '渠道', '产品线', '部署区域', '创建时间', '更新时间', '解决时间', '解决方案', '附件图片'];
+                       '渠道', '产品线', '产品版本', '服务等级', '产品阶段', '部署区域',
+                       '创建时间', '更新时间', '解决时间', '解决方案', '附件图片'];
       res.write(headers.join(',') + '\n');
 
       // 分页处理
@@ -320,7 +333,7 @@ router.get('/export', async (req, res) => {
         const tickets = await Ticket.findAll({
           where,
           attributes: ['id', 'title', 'customerName', 'description', 'priority', 'status',
-                       'assigneeName', 'channel', 'productLine', 'deployRegion',
+                       'customerId', 'assigneeName', 'channel', 'productLine', 'platformVersion', 'stage', 'deployRegion',
                        'createdAt', 'updatedAt', 'resolvedAt'],
           limit: PAGE_SIZE,
           offset: offset,
@@ -329,6 +342,7 @@ router.get('/export', async (req, res) => {
         });
 
         if (tickets.length === 0) break;
+        const customerMap = await loadCustomerMap(tickets);
 
         // 批量获取消息
         const ticketIds = tickets.map(t => t.id);
@@ -369,6 +383,10 @@ router.get('/export', async (req, res) => {
 
           // 处理问题描述
           const description = (ticket.description || '').replace(/!\[.*?\]\(.*?\)/g, '[图片]').trim();
+          const customerDetail = customerMap[ticket.customerId] || {};
+          const productVersion = ticket.platformVersion || customerDetail.currentVersion || '-';
+          const serviceLevel = customerDetail.serviceLevel || '-';
+          const productStage = ticket.stage || '-';
 
           const row = [
             ticket.id,
@@ -380,6 +398,9 @@ router.get('/export', async (req, res) => {
             ticket.assigneeName || '-',
             ticket.channel,
             ticket.productLine || '-',
+            productVersion,
+            serviceLevel,
+            productStage,
             ticket.deployRegion || '-',
             ticket.createdAt ? dayjs(ticket.createdAt).format('YYYY-MM-DD HH:mm:ss') : '-',
             ticket.updatedAt ? dayjs(ticket.updatedAt).format('YYYY-MM-DD HH:mm:ss') : '-',
@@ -412,6 +433,9 @@ router.get('/export', async (req, res) => {
         { header: '负责人', key: 'assignee', width: 12 },
         { header: '渠道', key: 'channel', width: 10 },
         { header: '产品线', key: 'productLine', width: 15 },
+        { header: '产品版本', key: 'productVersion', width: 14 },
+        { header: '服务等级', key: 'serviceLevel', width: 12 },
+        { header: '产品阶段', key: 'productStage', width: 12 },
         { header: '部署区域', key: 'region', width: 12 },
         { header: '创建时间', key: 'created', width: 20 },
         { header: '更新时间', key: 'updated', width: 20 },
@@ -438,7 +462,7 @@ router.get('/export', async (req, res) => {
         const tickets = await Ticket.findAll({
           where,
           attributes: ['id', 'title', 'customerName', 'description', 'priority', 'status',
-                       'assigneeName', 'channel', 'productLine', 'deployRegion',
+                       'customerId', 'assigneeName', 'channel', 'productLine', 'platformVersion', 'stage', 'deployRegion',
                        'createdAt', 'updatedAt', 'resolvedAt'],
           limit: PAGE_SIZE,
           offset: offset,
@@ -447,6 +471,7 @@ router.get('/export', async (req, res) => {
         });
 
         if (tickets.length === 0) break;
+        const customerMap = await loadCustomerMap(tickets);
 
         // 批量获取消息
         const ticketIds = tickets.map(t => t.id);
@@ -484,6 +509,10 @@ router.get('/export', async (req, res) => {
           }
           const solutionText = solution.replace(/!\[.*?\]\(.*?\)/g, '').trim();
           const descriptionText = (ticket.description || '').replace(/!\[.*?\]\(.*?\)/g, '[图片]').trim();
+          const customerDetail = customerMap[ticket.customerId] || {};
+          const productVersion = ticket.platformVersion || customerDetail.currentVersion || '-';
+          const serviceLevel = customerDetail.serviceLevel || '-';
+          const productStage = ticket.stage || '-';
 
           worksheet.addRow({
             id: ticket.id,
@@ -495,6 +524,9 @@ router.get('/export', async (req, res) => {
             assignee: ticket.assigneeName || '-',
             channel: ticket.channel,
             productLine: ticket.productLine || '-',
+            productVersion,
+            serviceLevel,
+            productStage,
             region: ticket.deployRegion || '-',
             created: ticket.createdAt ? dayjs(ticket.createdAt).format('YYYY-MM-DD HH:mm:ss') : '-',
             updated: ticket.updatedAt ? dayjs(ticket.updatedAt).format('YYYY-MM-DD HH:mm:ss') : '-',

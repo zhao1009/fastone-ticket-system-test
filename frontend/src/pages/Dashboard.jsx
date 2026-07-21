@@ -1,5 +1,5 @@
 import { useState, useEffect, useContext } from 'react'
-import { Card, Row, Col, Statistic, Table, Tag, Progress, Button, Space, DatePicker, message, Select, Form } from 'antd'
+import { Card, Row, Col, Statistic, Table, Tag, Progress, Button, Space, DatePicker, message } from 'antd'
 import {
   FileTextOutlined,
   CheckCircleOutlined,
@@ -11,7 +11,6 @@ import {
 import { UserContext } from '../main'
 
 const { RangePicker } = DatePicker
-const { Option } = Select
 
 export default function Dashboard() {
   const { user } = useContext(UserContext)
@@ -20,41 +19,9 @@ export default function Dashboard() {
   const [exportDateRange, setExportDateRange] = useState(null)
   const [exportLoading, setExportLoading] = useState(false)
 
-  // 导出筛选条件
-  const [exportFilters, setExportFilters] = useState({
-    customer: '',
-    assignee: '',
-    priority: '',
-    status: ''
-  })
-  const [engineers, setEngineers] = useState([])
-  const [customers, setCustomers] = useState([])
-
   useEffect(() => {
     fetchStats()
-    fetchEngineers()
-    fetchCustomers()
   }, [])
-
-  const fetchEngineers = async () => {
-    try {
-      const res = await fetch('/api/engineers')
-      const data = await res.json()
-      setEngineers(data)
-    } catch (error) {
-      console.error('Fetch engineers error:', error)
-    }
-  }
-
-  const fetchCustomers = async () => {
-    try {
-      const res = await fetch('/api/tickets/customers')
-      const data = await res.json()
-      setCustomers(data)
-    } catch (error) {
-      console.error('Fetch customers error:', error)
-    }
-  }
 
   const fetchStats = async () => {
     try {
@@ -88,18 +55,11 @@ export default function Dashboard() {
     try {
       const startDate = exportDateRange[0].format('YYYY-MM-DD')
       const endDate = exportDateRange[1].format('YYYY-MM-DD')
-
       const params = new URLSearchParams({
         startDate,
         endDate,
         format
       })
-
-      // 添加筛选条件
-      if (exportFilters.customer) params.append('customer', exportFilters.customer)
-      if (exportFilters.assignee) params.append('assignee', exportFilters.assignee)
-      if (exportFilters.priority) params.append('priority', exportFilters.priority)
-      if (exportFilters.status) params.append('status', exportFilters.status)
 
       const res = await fetch(`/api/stats/export?${params}`)
 
@@ -190,94 +150,36 @@ export default function Dashboard() {
       {/* 工单数据导出 */}
       <Card title="工单数据导出" style={{ marginBottom: 24 }}>
         <div style={{ marginBottom: 16 }}>
-          <Space direction="vertical" style={{ width: '100%' }}>
-            {/* 第一行：时间范围和导出按钮 */}
-            <Space>
-              <span>时间范围：</span>
-              <RangePicker
-                value={exportDateRange}
-                onChange={setExportDateRange}
-                placeholder={['开始日期', '结束日期']}
-              />
-              <Button
-                type="primary"
-                icon={<DownloadOutlined />}
-                loading={exportLoading}
-                onClick={() => handleExport('xlsx')}
-              >
-                导出 Excel
-              </Button>
-              <Button
-                icon={<DownloadOutlined />}
-                loading={exportLoading}
-                onClick={() => handleExport('csv')}
-              >
-                导出 CSV
-              </Button>
-            </Space>
-
-            {/* 第二行：筛选条件 */}
-            <Space wrap>
-              <span>筛选条件：</span>
-              <Select
-                placeholder="选择客户"
-                style={{ width: 180 }}
-                value={exportFilters.customer || undefined}
-                onChange={(value) => setExportFilters({ ...exportFilters, customer: value })}
-                allowClear
-                showSearch
-                filterOption={(input, option) =>
-                  option.children.toLowerCase().includes(input.toLowerCase())
-                }
-              >
-                {customers.map(c => (
-                  <Option key={c.id} value={c.id}>{c.name}</Option>
-                ))}
-              </Select>
-              <Select
-                placeholder="选择负责人"
-                style={{ width: 150 }}
-                value={exportFilters.assignee || undefined}
-                onChange={(value) => setExportFilters({ ...exportFilters, assignee: value })}
-                allowClear
-              >
-                {engineers.map(e => (
-                  <Option key={e.id} value={e.id}>{e.name}</Option>
-                ))}
-              </Select>
-              <Select
-                placeholder="选择优先级"
-                style={{ width: 120 }}
-                value={exportFilters.priority || undefined}
-                onChange={(value) => setExportFilters({ ...exportFilters, priority: value })}
-                allowClear
-              >
-                <Option value="P0">P0 - 紧急</Option>
-                <Option value="P1">P1 - 高</Option>
-                <Option value="P2">P2 - 中</Option>
-                <Option value="P3">P3 - 低</Option>
-              </Select>
-              <Select
-                placeholder="选择状态"
-                style={{ width: 120 }}
-                value={exportFilters.status || undefined}
-                onChange={(value) => setExportFilters({ ...exportFilters, status: value })}
-                allowClear
-              >
-                <Option value="pending">待分配</Option>
-                <Option value="assigned">已分配</Option>
-                <Option value="processing">处理中</Option>
-                <Option value="waiting_customer">待客户确认</Option>
-                <Option value="resolved">已解决</Option>
-                <Option value="closed">已关闭</Option>
-              </Select>
-            </Space>
+          <Space>
+            <span>时间范围：</span>
+            <RangePicker
+              value={exportDateRange}
+              onChange={setExportDateRange}
+              placeholder={['开始日期', '结束日期']}
+            />
+            <Button
+              type="primary"
+              icon={<DownloadOutlined />}
+              loading={exportLoading}
+              onClick={() => handleExport('xlsx')}
+            >
+              导出 Excel
+            </Button>
+            <Button
+              icon={<DownloadOutlined />}
+              loading={exportLoading}
+              onClick={() => handleExport('csv')}
+            >
+              导出 CSV
+            </Button>
           </Space>
         </div>
         <div style={{ color: '#999', fontSize: 12 }}>
           <p>导出字段说明：</p>
           <ul>
+            <li>导出范围：按选择的创建时间范围导出，不使用其他筛选条件</li>
             <li>工单基本信息：编号、标题、客户、优先级、状态、负责人等</li>
+            <li>产品信息：产品线、产品版本、服务等级、产品阶段、部署区域</li>
             <li>问题描述：工单的详细描述内容</li>
             <li>解决方案：工单关闭时的最后回复内容</li>
             <li>附件图片：回复中包含的图片链接</li>

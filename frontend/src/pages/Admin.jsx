@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { Link, useLocation } from 'react-router-dom'
 import { Card, Table, Button, Tag, Space, Modal, Form, Input, Select, Tabs, Popconfirm, message, Typography, Statistic, Row, Col, InputNumber, Checkbox } from 'antd'
 import { PlusCircleOutlined, EditOutlined, DeleteOutlined, KeyOutlined, SyncOutlined, SettingOutlined, SearchOutlined } from '@ant-design/icons'
 
@@ -8,7 +9,7 @@ const { Text } = Typography
 
 // 配置类型定义
 const CONFIG_TYPES = [
-  { key: 'stage', label: '客户阶段', description: 'POC、试点、推广期、成熟期、续约期' },
+  { key: 'stage', label: '客户阶段', description: '临时、POC、生产、试点、推广期、成熟期、续约期' },
   { key: 'productLine', label: '产品线', description: '数据中台、AI 平台、BI 工具等' },
   { key: 'platformVersion', label: '平台版本', description: 'v1.0、v2.0、v3.0 等' },
   { key: 'deployRegion', label: '部署区域', description: '华北、华东、华南、海外等' },
@@ -17,7 +18,9 @@ const CONFIG_TYPES = [
 
 // 客户阶段选项
 const STAGE_OPTIONS = [
+  { value: '临时', label: '临时' },
   { value: 'POC', label: 'POC' },
+  { value: '生产', label: '生产' },
   { value: 'pilot', label: 'pilot' },
   { value: 'promotion', label: 'promotion' },
   { value: 'mature', label: 'mature' },
@@ -37,8 +40,15 @@ const SLA_OPTIONS = [
   { value: 'enterprise', label: '企业' }
 ]
 
-export default function Admin() {
-  const [activeTab, setActiveTab] = useState('engineers')
+const SERVICE_LEVEL_OPTIONS = [
+  { value: '标准服务', label: '标准服务' },
+  { value: '高级服务', label: '高级服务' },
+  { value: '定制服务', label: '定制服务' }
+]
+
+export default function Admin({ customerOnly = false }) {
+  const location = useLocation()
+  const [activeTab, setActiveTab] = useState(customerOnly ? 'customers' : 'engineers')
 
   // 工程师管理状态
   const [engineers, setEngineers] = useState([])
@@ -46,6 +56,10 @@ export default function Admin() {
   const [engineerModalVisible, setEngineerModalVisible] = useState(false)
   const [engineerForm] = Form.useForm()
   const [editingEngineer, setEditingEngineer] = useState(null)
+  const [engineerPagination, setEngineerPagination] = useState({
+    current: 1,
+    pageSize: 20
+  })
 
   // 密码修改弹窗
   const [passwordModalVisible, setPasswordModalVisible] = useState(false)
@@ -67,8 +81,13 @@ export default function Admin() {
   const [customerForm] = Form.useForm()
   const [editingCustomer, setEditingCustomer] = useState(null)
   const [customerStats, setCustomerStats] = useState(null)
+  const [customerFieldOptions, setCustomerFieldOptions] = useState({})
   const [syncing, setSyncing] = useState(false)
   const [columnSettingVisible, setColumnSettingVisible] = useState(false)
+  const [customerPagination, setCustomerPagination] = useState({
+    current: 1,
+    pageSize: 10
+  })
   const [selectedColumns, setSelectedColumns] = useState(() => {
     const saved = localStorage.getItem('customerColumnSettings')
     return saved ? JSON.parse(saved) : ['name', 'deployId', 'productLines', 'envStatus', 'licenseStatus', 'sales']
@@ -87,6 +106,8 @@ export default function Admin() {
     { key: 'industry', label: '行业' },
     { key: 'stage', label: '客户阶段' },
     { key: 'slaLevel', label: 'SLA 等级' },
+    { key: 'serviceLevel', label: '服务等级' },
+    { key: 'serviceExpireDate', label: '服务到期时间' },
     { key: 'envStatus', label: '环境状态' },
     { key: 'envType', label: '环境类型' },
     { key: 'envCreateTime', label: '环境创建时间' },
@@ -109,11 +130,20 @@ export default function Admin() {
   }, [selectedColumns])
 
   useEffect(() => {
-    fetchEngineers()
-    fetchConfigs()
+    if (customerOnly) {
+      setActiveTab('customers')
+    }
+  }, [customerOnly])
+
+  useEffect(() => {
+    if (!customerOnly) {
+      fetchEngineers()
+      fetchConfigs()
+    }
     fetchCustomers()
     fetchCustomerStats()
-  }, [])
+    fetchCustomerFieldOptions()
+  }, [customerOnly])
 
   // ============ 工程师管理 ============
   const fetchEngineers = async () => {
@@ -122,6 +152,7 @@ export default function Admin() {
       const res = await fetch('/api/engineers')
       const data = await res.json()
       setEngineers(data)
+      setEngineerPagination(prev => ({ ...prev, current: 1 }))
     } catch (error) {
       message.error('加载工程师列表失败')
     } finally {
@@ -319,16 +350,71 @@ export default function Admin() {
     }
   }
 
-  // 客户搜索功能 - 支持前端过滤
+  const customerSearchFieldAliases = {
+    name: ['name', '客户', '客户名', '客户名称', '名称'],
+    deployId: ['deployid', 'deploy_id', '部署id', '部署ID', '部署'],
+    productLines: ['productlines', 'productline', '产品线', '产品'],
+    cloudVendor: ['cloudvendor', '云厂商', '云', '厂商'],
+    deployRegion: ['deployregion', 'region', '区域', '部署区域'],
+    currentVersion: ['currentversion', 'version', '版本', '当前版本', '平台版本'],
+    priceVersion: ['priceversion', '价格版本'],
+    sales: ['sales', '销售'],
+    sc: ['sc', 'SC'],
+    support: ['support', 'Support'],
+    techSupport: ['techsupport', '技术支持'],
+    siteDescription: ['sitedescription', '站点描述', '站点'],
+    remark: ['remark', '备注'],
+    envStatus: ['envstatus', '环境状态', '状态'],
+    envType: ['envtype', '环境类型', '环境'],
+    licenseStatus: ['licensestatus', 'license', 'License', 'license状态', 'License状态'],
+    stage: ['stage', '客户阶段', '阶段'],
+    slaLevel: ['slalevel', 'sla', 'SLA'],
+    serviceLevel: ['servicelevel', '服务等级', '服务'],
+    serviceExpireDate: ['serviceexpiredate', '服务到期时间', '服务到期'],
+    industry: ['industry', '行业'],
+    source: ['source', '来源']
+  }
+
+  const getCustomerSearchValue = (customer, field) => {
+    const value = customer[field]
+    if (Array.isArray(value)) return value.join(' ')
+    return value == null ? '' : String(value)
+  }
+
+  const resolveCustomerSearchField = (fieldName) => {
+    const normalized = String(fieldName || '').trim().toLowerCase()
+    return Object.entries(customerSearchFieldAliases).find(([, aliases]) =>
+      aliases.some(alias => alias.toLowerCase() === normalized)
+    )?.[0]
+  }
+
+  const parseCustomerSearchTerms = (keyword) => {
+    return String(keyword || '')
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean)
+      .map(term => {
+        const match = term.match(/^([^:：=＝]+)[:：=＝](.+)$/)
+        if (!match) return { type: 'keyword', value: term.toLowerCase() }
+
+        const field = resolveCustomerSearchField(match[1])
+        const value = match[2].trim().toLowerCase()
+        return field && value
+          ? { type: 'field', field, value }
+          : { type: 'keyword', value: term.toLowerCase() }
+      })
+  }
+
+  // 客户搜索功能 - 支持普通多关键词和 字段:值 条件组合
   const handleCustomerSearch = (keyword) => {
     setCustomerSearchKeyword(keyword)
+    setCustomerPagination(prev => ({ ...prev, current: 1 }))
     if (!keyword.trim()) {
       setFilteredCustomers(customers)
       return
     }
 
-    const lowerKeyword = keyword.toLowerCase().trim()
-    const keywords = lowerKeyword.split(/\s+/)
+    const terms = parseCustomerSearchTerms(keyword)
 
     const filtered = customers.filter(customer => {
       // 搜索多个字段
@@ -351,13 +437,17 @@ export default function Admin() {
         customer.licenseStatus,
         customer.stage,
         customer.slaLevel,
+        customer.serviceLevel,
+        customer.serviceExpireDate,
         customer.industry
       ].filter(Boolean).map(String).map(s => s.toLowerCase())
 
-      // 支持多关键词搜索（空格分隔）
-      return keywords.every(kw =>
-        searchFields.some(field => field.includes(kw))
-      )
+      return terms.every(term => {
+        if (term.type === 'field') {
+          return getCustomerSearchValue(customer, term.field).toLowerCase().includes(term.value)
+        }
+        return searchFields.some(field => field.includes(term.value))
+      })
     })
     setFilteredCustomers(filtered)
   }
@@ -372,6 +462,23 @@ export default function Admin() {
     }
   }
 
+  const fetchCustomerFieldOptions = async () => {
+    try {
+      const res = await fetch('/api/customers/field-options')
+      if (!res.ok) throw new Error(`HTTP error! status: ${res.status}`)
+      const data = await res.json()
+      setCustomerFieldOptions(data || {})
+    } catch (error) {
+      console.error('获取客户字段选项失败:', error)
+    }
+  }
+
+  const renderCustomerFieldOptions = (field) => {
+    return (customerFieldOptions[field] || []).map(opt => (
+      <Option key={opt.value} value={opt.value}>{opt.label}</Option>
+    ))
+  }
+
   const handleSyncCustomers = async () => {
     setSyncing(true)
     try {
@@ -381,6 +488,7 @@ export default function Admin() {
         message.success(`同步成功！共 ${data.count} 个客户`)
         await fetchCustomers()
         fetchCustomerStats()
+        fetchCustomerFieldOptions()
         // 如果有搜索关键词，重新过滤
         if (customerSearchKeyword) {
           handleCustomerSearch(customerSearchKeyword)
@@ -411,6 +519,7 @@ export default function Admin() {
         setCustomerModalVisible(false)
         customerForm.resetFields()
         await fetchCustomers()
+        fetchCustomerFieldOptions()
         fetchCustomerStats()
         // 如果有搜索关键词，重新过滤
         if (customerSearchKeyword) {
@@ -503,6 +612,8 @@ export default function Admin() {
       licenseRemainingDays: record.licenseRemainingDays,
       stage: record.stage,
       slaLevel: record.slaLevel,
+      serviceLevel: record.serviceLevel || '标准服务',
+      serviceExpireDate: record.serviceExpireDate ? new Date(record.serviceExpireDate).toISOString().substr(0, 10) : null,
       status: record.status,
       remark: record.remark
     })
@@ -630,7 +741,14 @@ export default function Admin() {
       key: 'name',
       width: 150,
       fixed: 'left',
-      render: (text) => <Text strong>{text}</Text>
+      render: (text, record) => (
+        <Link
+          to={`/customer/${encodeURIComponent(record.id)}/profile`}
+          state={{ from: `${location.pathname}${location.search}` }}
+        >
+          <Text strong style={{ color: 'inherit' }}>{text}</Text>
+        </Link>
+      )
     },
     {
       title: '部署 ID',
@@ -691,7 +809,9 @@ export default function Admin() {
       width: 80,
       render: (stage) => {
         const stageMap = {
+          '临时': { color: 'orange', text: '临时' },
           'POC': { color: 'default', text: 'POC' },
+          '生产': { color: 'green', text: '生产' },
           'pilot': { color: 'blue', text: 'pilot' },
           'promotion': { color: 'cyan', text: 'promotion' },
           'mature': { color: 'green', text: 'mature' },
@@ -714,6 +834,27 @@ export default function Admin() {
         }
         return levelMap[level] || level || '-'
       }
+    },
+    {
+      title: '服务等级',
+      dataIndex: 'serviceLevel',
+      key: 'serviceLevel',
+      width: 90,
+      render: (level) => {
+        const colorMap = {
+          '标准服务': 'blue',
+          '高级服务': 'purple',
+          '定制服务': 'gold'
+        }
+        return <Tag color={colorMap[level] || 'default'}>{level || '-'}</Tag>
+      }
+    },
+    {
+      title: '服务到期时间',
+      dataIndex: 'serviceExpireDate',
+      key: 'serviceExpireDate',
+      width: 110,
+      render: (date) => date ? new Date(date).toLocaleDateString('zh-CN') : '-'
     },
     {
       title: '环境状态',
@@ -906,7 +1047,8 @@ export default function Admin() {
 
   return (
     <div>
-      <Tabs activeKey={activeTab} onChange={setActiveTab}>
+      <Tabs activeKey={activeTab} onChange={setActiveTab} tabBarStyle={customerOnly ? { display: 'none' } : undefined}>
+        {!customerOnly && (
         <TabPane tab="工程师管理" key="engineers">
           <Card
             title="工程师管理"
@@ -921,10 +1063,20 @@ export default function Admin() {
               dataSource={engineers}
               loading={engineerLoading}
               rowKey="id"
-              pagination={{ pageSize: 10 }}
+              pagination={{
+                current: engineerPagination.current,
+                pageSize: engineerPagination.pageSize,
+                showSizeChanger: true,
+                pageSizeOptions: ['10', '20', '50', '100'],
+                showTotal: (total) => `共 ${total} 条`,
+                onChange: (current, pageSize) => {
+                  setEngineerPagination({ current, pageSize })
+                }
+              }}
             />
           </Card>
         </TabPane>
+        )}
 
         <TabPane tab="客户管理" key="customers">
           {/* 客户统计卡片 */}
@@ -944,30 +1096,36 @@ export default function Admin() {
                   valueStyle={{ color: '#52c41a' }}
                 />
               </Col>
-              <Col flex={1}>
-                <Statistic
-                  title="从飞书同步"
-                  value={customerStats?.fromFeishu || 0}
-                  valueStyle={{ color: '#13c2c2' }}
-                />
-              </Col>
-              <Col flex={1}>
-                <Statistic
-                  title="手动添加"
-                  value={customerStats?.manual || 0}
-                  valueStyle={{ color: '#faad14' }}
-                />
-              </Col>
-              <Col>
-                <Button
-                  type="primary"
-                  icon={<SyncOutlined spin={syncing} />}
-                  loading={syncing}
-                  onClick={handleSyncCustomers}
-                >
-                  从飞书同步
-                </Button>
-              </Col>
+              {!customerOnly && (
+                <>
+                  <Col flex={1}>
+                    <Statistic
+                      title="从飞书同步"
+                      value={customerStats?.fromFeishu || 0}
+                      valueStyle={{ color: '#13c2c2' }}
+                    />
+                  </Col>
+                  <Col flex={1}>
+                    <Statistic
+                      title="手动添加"
+                      value={customerStats?.manual || 0}
+                      valueStyle={{ color: '#faad14' }}
+                    />
+                  </Col>
+                </>
+              )}
+              {!customerOnly && (
+                <Col>
+                  <Button
+                    type="primary"
+                    icon={<SyncOutlined spin={syncing} />}
+                    loading={syncing}
+                    onClick={handleSyncCustomers}
+                  >
+                    从飞书同步
+                  </Button>
+                </Col>
+              )}
             </Row>
           </Card>
 
@@ -982,9 +1140,11 @@ export default function Admin() {
                 >
                   设置显示字段
                 </Button>
-                <Button type="primary" icon={<PlusCircleOutlined />} onClick={openAddCustomerModal}>
-                  添加客户
-                </Button>
+                {!customerOnly && (
+                  <Button type="primary" icon={<PlusCircleOutlined />} onClick={openAddCustomerModal}>
+                    添加客户
+                  </Button>
+                )}
               </Space>
             }
           >
@@ -1005,20 +1165,36 @@ export default function Admin() {
                   找到 {filteredCustomers.length} 个结果
                 </Text>
               )}
+              <div style={{ marginTop: 8 }}>
+                <Text type="secondary">
+                  组合搜索：多个条件用空格分隔，支持普通关键词和 字段:值，例如：环境状态:使用中 客户阶段:生产 云厂商:TENCENT 炬原
+                </Text>
+              </div>
             </div>
             <Table
               columns={customerColumns.filter(col =>
-                !col.dataIndex || selectedColumns.includes(col.dataIndex) || col.key === 'action'
+                (!customerOnly || col.key !== 'action') &&
+                (!col.dataIndex || selectedColumns.includes(col.dataIndex) || col.key === 'action')
               )}
               dataSource={filteredCustomers}
               loading={customerLoading}
               rowKey="id"
-              pagination={{ pageSize: 10, showSizeChanger: true }}
+              pagination={{
+                total: filteredCustomers.length,
+                current: customerPagination.current,
+                pageSize: customerPagination.pageSize,
+                showSizeChanger: true,
+                showTotal: (total) => `共 ${total} 条`,
+                onChange: (page, pageSize) => {
+                  setCustomerPagination({ current: page, pageSize })
+                }
+              }}
               scroll={{ x: 2000 }}
             />
           </Card>
         </TabPane>
 
+        {!customerOnly && (
         <TabPane tab="系统配置" key="configs">
           {CONFIG_TYPES.map(configType => (
             <Card
@@ -1047,6 +1223,7 @@ export default function Admin() {
             </Card>
           ))}
         </TabPane>
+        )}
       </Tabs>
 
       {/* 添加/编辑工程师弹窗 */}
@@ -1217,12 +1394,7 @@ export default function Admin() {
               <Col span={8}>
                 <Form.Item name="cloudVendor" label="云厂商">
                   <Select placeholder="请选择">
-                    <Option value="阿里云">阿里云</Option>
-                    <Option value="腾讯云">腾讯云</Option>
-                    <Option value="华为云">华为云</Option>
-                    <Option value="AWS">AWS</Option>
-                    <Option value="Azure">Azure</Option>
-                    <Option value="其他">其他</Option>
+                    {renderCustomerFieldOptions('cloudVendor')}
                   </Select>
                 </Form.Item>
               </Col>
@@ -1253,20 +1425,16 @@ export default function Admin() {
                 </Form.Item>
               </Col>
               <Col span={8}>
-                <Form.Item name="stage" label="客户阶段" initialValue="POC">
+                <Form.Item name="stage" label="客户阶段" initialValue="临时">
                   <Select>
-                    {STAGE_OPTIONS.map(opt => (
-                      <Option key={opt.value} value={opt.value}>{opt.label}</Option>
-                    ))}
+                    {renderCustomerFieldOptions('stage')}
                   </Select>
                 </Form.Item>
               </Col>
               <Col span={8}>
                 <Form.Item name="slaLevel" label="SLA 等级" initialValue="standard">
                   <Select>
-                    {SLA_OPTIONS.map(opt => (
-                      <Option key={opt.value} value={opt.value}>{opt.label}</Option>
-                    ))}
+                    {renderCustomerFieldOptions('slaLevel')}
                   </Select>
                 </Form.Item>
               </Col>
@@ -1274,15 +1442,26 @@ export default function Admin() {
 
             <Row gutter={16}>
               <Col span={8}>
+                <Form.Item name="serviceLevel" label="服务等级" initialValue="标准服务">
+                  <Select options={SERVICE_LEVEL_OPTIONS} />
+                </Form.Item>
+              </Col>
+              <Col span={8}>
+                <Form.Item name="serviceExpireDate" label="服务到期时间">
+                  <Input type="date" />
+                </Form.Item>
+              </Col>
+              <Col span={8}>
                 <Form.Item name="status" label="状态" initialValue="active">
                   <Select>
-                    {STATUS_OPTIONS.map(opt => (
-                      <Option key={opt.value} value={opt.value}>{opt.label}</Option>
-                    ))}
+                    {renderCustomerFieldOptions('status')}
                   </Select>
                 </Form.Item>
               </Col>
-              <Col span={16}>
+            </Row>
+
+            <Row gutter={16}>
+              <Col span={24}>
                 <Form.Item name="siteDescription" label="站点描述">
                   <Input placeholder="请输入站点描述" />
                 </Form.Item>
@@ -1296,20 +1475,14 @@ export default function Admin() {
               <Col span={8}>
                 <Form.Item name="envStatus" label="环境状态">
                   <Select placeholder="请选择">
-                    <Option value="正常">正常</Option>
-                    <Option value="异常">异常</Option>
-                    <Option value="维护中">维护中</Option>
-                    <Option value="停用">停用</Option>
+                    {renderCustomerFieldOptions('envStatus')}
                   </Select>
                 </Form.Item>
               </Col>
               <Col span={8}>
                 <Form.Item name="envType" label="环境类型">
                   <Select placeholder="请选择">
-                    <Option value="生产环境">生产环境</Option>
-                    <Option value="测试环境">测试环境</Option>
-                    <Option value="预发环境">预发环境</Option>
-                    <Option value="开发环境">开发环境</Option>
+                    {renderCustomerFieldOptions('envType')}
                   </Select>
                 </Form.Item>
               </Col>
@@ -1324,10 +1497,7 @@ export default function Admin() {
               <Col span={8}>
                 <Form.Item name="licenseStatus" label="License 状态">
                   <Select placeholder="请选择">
-                    <Option value="正常">正常</Option>
-                    <Option value="即将过期">即将过期</Option>
-                    <Option value="过期">过期</Option>
-                    <Option value="未激活">未激活</Option>
+                    {renderCustomerFieldOptions('licenseStatus')}
                   </Select>
                 </Form.Item>
               </Col>

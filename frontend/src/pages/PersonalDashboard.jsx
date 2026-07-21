@@ -57,7 +57,6 @@ export default function PersonalDashboard() {
     try {
       const startDate = exportDateRange[0].format('YYYY-MM-DD')
       const endDate = exportDateRange[1].format('YYYY-MM-DD')
-      
       const res = await fetch(`/api/stats/export?startDate=${startDate}&endDate=${endDate}&format=${format}&userId=${user.id}`)
       
       if (res.ok) {
@@ -165,9 +164,10 @@ export default function PersonalDashboard() {
           </Space>
         </div>
         <div style={{ color: '#999', fontSize: 12 }}>
-          <p>导出说明：仅导出您负责或参与的工单数据</p>
+          <p>导出说明：按选择的创建时间范围导出您负责或参与的工单数据</p>
           <ul>
             <li>工单基本信息：编号、标题、客户、优先级、状态等</li>
+            <li>产品信息：产品线、产品版本、服务等级、产品阶段、部署区域</li>
             <li>问题描述：工单的详细描述内容</li>
             <li>解决方案：工单关闭时的最后回复内容</li>
             <li>附件图片：回复中包含的图片链接</li>

@@ -31,6 +31,7 @@ const authRoutes = require('./routes/auth');
 const uploadRoutes = require('./routes/upload');
 const wechatRoutes = require('./routes/wechat');
 const customerRoutes = require('./routes/customers');
+const externalCaseRoutes = require('./routes/externalCases');
 
 // 飞书 challenge 验证端点 - 放在最前面优先处理
 app.all('/api/webhook/feishu', (req, res, next) => {
@@ -74,6 +75,7 @@ app.get('/api/tickets/customers', async (req, res) => {
 
 // 注册路由
 app.use('/api/tickets', ticketRoutes);
+app.use('/api/external', externalCaseRoutes);
 app.use('/api/customers', customerRoutes);
 app.use('/api/webhook', webhookRoutes);
 app.use('/api/webhook', wechatRoutes);
